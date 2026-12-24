@@ -125,6 +125,17 @@ final class NodeInstallController: ObservableObject {
 					to: nodeURL,
 					onProgress: { [weak self] sent, total in
 						Task { @MainActor in self?._updateUploadProgress(sent: sent, total: total) }
+					},
+					onRetry: { [weak self] attempt, maxAttempts in
+						Task { @MainActor in
+							guard let self else { return }
+							self.uploadProgress = 0
+							self.uploadBytesText = nil
+							self._lastLoggedDecile = -1
+							let line = "上傳失敗，自動重試第 \(attempt) 次（共 \(maxAttempts) 次）…"
+							self.onLog?(line)
+							AppLog.write(line, category: "安裝")
+						}
 					}
 				)
 				uploadProgress = nil

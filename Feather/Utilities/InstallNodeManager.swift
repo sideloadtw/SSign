@@ -141,8 +141,8 @@ enum InstallNodeError: LocalizedError {
 			return "上傳到安裝節點失敗：\(detail)"
 		case .uploadTimedOut(let responseLost):
 			return responseLost
-				? "上傳已完成，但伺服器回應遺失（可能已收到檔案），請按重試。"
-				: "上傳逾時：60 秒沒有進度，網路可能中斷，請按重試或換本機安裝。"
+				? "上傳已完成，但伺服器回應遺失（可能已收到檔案），自動重試 3 次仍失敗，請手動重試或換本機安裝。"
+				: "上傳逾時：60 秒沒有進度，網路可能中斷，自動重試 3 次仍失敗，請手動重試或換本機安裝。"
 		case .badResponse(let detail):
 			return "安裝節點回傳格式不正確：\(detail)"
 		case .packagingFailed(let detail):
@@ -165,6 +165,49 @@ enum InstallNodeManager {
 	///   - bundleId/version/title: App 資訊（manifest metadata 用）
 	///   - nodeBaseURL: 節點基底 URL（例如 https://sideloadtw.duckdns.org/ssign-node）
 	static func upload(
+		ipaURL: URL,
+		bundleId: String,
+		version: String,
+		title: String,
+		to nodeBaseURL: URL,
+		onProgress: (@Sendable (Int64, Int64) -> Void)? = nil,
+		onRetry: (@Sendable (Int, Int) -> Void)? = nil
+	) async throws -> URL {
+		// 逾時／斷線／回應遺失自動重試，最多共 3 次，間隔遞增；
+		// 3 次都失敗才把錯誤丟給呼叫端顯示手動重試。
+		let maxAttempts = 3
+		var lastError: Error?
+		for attempt in 1...maxAttempts {
+			do {
+				return try await _uploadOnce(
+					ipaURL: ipaURL, bundleId: bundleId, version: version,
+					title: title, to: nodeBaseURL, onProgress: onProgress
+				)
+			} catch {
+				lastError = error
+				guard attempt < maxAttempts, _isRetryable(error) else { throw error }
+				onRetry?(attempt + 1, maxAttempts)
+				let delaySeconds = attempt == 1 ? 3.0 : 8.0
+				try? await Task.sleep(nanoseconds: UInt64(delaySeconds * 1_000_000_000))
+			}
+		}
+		throw lastError ?? InstallNodeError.badResponse("節點無回應")
+	}
+
+	/// 只有暫時性失敗才自動重試；Token／URL 類錯誤重試也沒用
+	private static func _isRetryable(_ error: Error) -> Bool {
+		guard let nodeError = error as? InstallNodeError else { return false }
+		switch nodeError {
+		case .uploadTimedOut, .badResponse:
+			return true
+		case .uploadFailed(let detail):
+			return !detail.contains("Token") && !detail.contains("HTTP 4")
+		case .invalidNodeURL, .insecureNodeURL, .packagingFailed:
+			return false
+		}
+	}
+
+	private static func _uploadOnce(
 		ipaURL: URL,
 		bundleId: String,
 		version: String,
@@ -214,7 +257,7 @@ enum InstallNodeManager {
 				if sentComplete {
 					throw InstallNodeError.uploadTimedOut(responseLost: true)
 				}
-				throw InstallNodeError.uploadFailed("網路中斷（\(error.localizedDescription)），請按重試或換本機安裝")
+				throw InstallNodeError.uploadFailed("網路中斷（\(error.localizedDescription)）")
 			default:
 				throw InstallNodeError.uploadFailed(error.localizedDescription)
 			}
