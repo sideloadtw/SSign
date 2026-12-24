@@ -3,7 +3,7 @@
 //  SSign
 //
 //  SSign v1.4 組F：設定頁照 LCSign 重組，只留 Travis 已勾選項。
-//  證書／簽名與安裝／外觀／檔案與儲存／日誌；未勾選的快捷安裝、
+//  證書／簽名與安裝／檔案與儲存／日誌；未勾選的快捷安裝、
 //  關於頁、主題包等入口不出現。暗色簡潔、左對齊、繁體中文。
 //
 
@@ -15,7 +15,6 @@ import UIKit
 struct SettingsView: View {
 	@AppStorage("feather.selectedCert") private var _storedSelectedCert: Int = 0
 	@AppStorage(InstallNodeSettings.autoInstallKey) private var _autoInstall: Bool = true
-	@State private var _currentIcon: String? = UIApplication.shared.alternateIconName
 
 	// MARK: Fetch
 	@FetchRequest(
@@ -40,7 +39,6 @@ struct SettingsView: View {
 			Form {
 				_certificatesSection()
 				_signingSection()
-				_appearanceSection()
 				_filesSection()
 				_logSection()
 			}
@@ -131,26 +129,6 @@ extension SettingsView {
 		}
 	}
 
-	@ViewBuilder
-	private func _appearanceSection() -> some View {
-		NBSection("外觀", systemName: "paintbrush") {
-			NavigationLink(destination: AppearanceView()) {
-				_row(
-					"外觀與強調色",
-					subtitle: "外觀模式、自訂強調色與列表樣式",
-					systemImage: "paintpalette"
-				)
-			}
-
-			NavigationLink(destination: AppIconView(currentIcon: $_currentIcon)) {
-				_row(
-					"App 圖示",
-					subtitle: "切換主畫面圖示",
-					systemImage: "app.badge"
-				)
-			}
-		}
-	}
 
 	@ViewBuilder
 	private func _filesSection() -> some View {

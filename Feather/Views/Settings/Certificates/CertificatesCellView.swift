@@ -27,14 +27,30 @@ struct CertificatesCellView: View {
 				return title
 			}()
 			
-			NBTitleWithSubtitleView(
-				title: title,
-				subtitle: data?.AppIDName ?? .localized("Unknown")
-			)
-			
+			// SSign v1.4.4：長 ID（如 00008150-…）截斷兩行內，
+			// 不再溢出卡片；標題可縮小字體保完整。
+			VStack(alignment: .leading, spacing: 2) {
+				Text(title)
+					.font(.headline)
+					.foregroundStyle(.primary)
+					.lineLimit(2)
+					.truncationMode(.tail)
+					.minimumScaleFactor(0.85)
+					.multilineTextAlignment(.leading)
+				Text(data?.AppIDName ?? .localized("Unknown"))
+					.font(.subheadline)
+					.foregroundStyle(.secondary)
+					.lineLimit(2)
+					.truncationMode(.middle)
+					.multilineTextAlignment(.leading)
+			}
+			.frame(maxWidth: .infinity, alignment: .leading)
+			.padding(.vertical, 2)
+
 			_certInfoPill(data: cert)
 		}
-		.frame(height: 80)
+		.frame(minHeight: 64)
+		.fixedSize(horizontal: false, vertical: true)
 		.contentTransition(.opacity)
 		.frame(maxWidth: .infinity, alignment: .leading)
 		.onAppear {
