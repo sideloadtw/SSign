@@ -2,97 +2,60 @@
 //  AppearanceView.swift
 //  SSign
 //
-//  Created by samara on 7.05.2025.
+//  外觀模式與強調色：選了立刻全 App 生效。
+//  生效路徑在 FeatherApp 根層（@AppStorage 讀同一組 key，
+//  套 .preferredColorScheme 與 .tint），這頁只負責寫設定。
 //
 
 import SwiftUI
 import NimbleViews
-import UIKit
+import AltSourceKit
 
 // MARK: - View
-// dear god help me
 struct AppearanceView: View {
+	/// 0 跟隨系統、1 淺色、2 深色（UIUserInterfaceStyle rawValue）
 	@AppStorage("Feather.userInterfaceStyle")
-	private var _userIntefacerStyle: Int = UIUserInterfaceStyle.unspecified.rawValue
-	
-	@AppStorage("Feather.shouldTintIcons")
-	private var _shouldTintIcons: Bool = false
-	
-	@AppStorage("Feather.shouldChangeIconsBasedOffStyle")
-	private var _shouldChangeIconsBasedOffStyle: Bool = false
-	
-	@AppStorage("Feather.storeCellAppearance")
-	private var _storeCellAppearance: Int = 0
-	private let _storeCellAppearanceMethods: [(name: String, desc: String)] = [
-		(.localized("Standard"), .localized("Default style for the app, only includes subtitle.")),
-		(.localized("Big Description"), .localized("Adds the localized description of the app."))
-	]
-	
+	private var _userInterfaceStyle: Int = UIUserInterfaceStyle.dark.rawValue
+
 	@AppStorage("Feather.userTintColor")
-	private var _selectedColorHex: String = "#8B7CF0"
-	
+	private var _selectedColorHex: String = SSignTheme.defaultAccentHex
+
 	private var _tintColorBinding: Binding<Color> {
 		Binding(
 			get: { Color(hex: _selectedColorHex) },
 			set: { _selectedColorHex = $0.toHex() }
 		)
 	}
-	
+
 	// MARK: Body
 	var body: some View {
-		NBList(.localized("Appearance")) {
-			// SSign v1.4：外觀模式 → 強調色 → 程式庫 → 軟體源（LCSign 主題包未勾選，不做）
-			NBSection("外觀模式") {
-				Picker(.localized("Appearance"), selection: $_userIntefacerStyle) {
-					ForEach(UIUserInterfaceStyle.allCases.sorted(by: { $0.rawValue < $1.rawValue }), id: \.rawValue) { style in
-						Text(style.label).tag(style.rawValue)
-					}
+		NBList("外觀") {
+			NBSection("外觀模式", systemName: "circle.lefthalf.filled") {
+				Picker("外觀模式", selection: $_userInterfaceStyle) {
+					Text("跟隨系統").tag(UIUserInterfaceStyle.unspecified.rawValue)
+					Text("淺色").tag(UIUserInterfaceStyle.light.rawValue)
+					Text("深色").tag(UIUserInterfaceStyle.dark.rawValue)
 				}
 				.pickerStyle(.segmented)
+				.labelsHidden()
+			} footer: {
+				Text("切換後立刻生效，不用重開 App。")
 			}
-			
-			NBSection("強調色") {
+
+			NBSection("強調色", systemName: "paintpalette") {
 				AppearanceTintColorView()
 					.listRowInsets(EdgeInsets())
 					.listRowBackground(EmptyView())
+			} footer: {
+				Text("按鈕、開關、底部列與圖示會跟著變色。")
 			}
-			
-			Section {
+
+			NBSection("自訂顏色", systemName: "eyedropper") {
 				ColorPicker(
 					"自訂強調色",
 					selection: _tintColorBinding,
 					supportsOpacity: false
 				)
-			}
-			
-			if #available(iOS 18.0, *) {
-				NBSection("程式庫圖示") {
-					Toggle(.localized("Dynamic Icons"), isOn: $_shouldChangeIconsBasedOffStyle)
-					if #available(iOS 18.2, *) {
-						Toggle(.localized("Tinted Icons"), isOn: $_shouldTintIcons)
-					}
-				}
-			}
-			
-			NBSection("軟體源列表") {
-				Picker("列表樣式", selection: $_storeCellAppearance) {
-					ForEach(0..<_storeCellAppearanceMethods.count, id: \.self) { index in
-						let method = _storeCellAppearanceMethods[index]
-						NBTitleWithSubtitleView(
-							title: method.name,
-							subtitle: method.desc
-						)
-						.tag(index)
-					}
-
-				}
-				.labelsHidden()
-				.pickerStyle(.inline)
-			}
-		}
-		.onChange(of: _userIntefacerStyle) { value in
-			if let style = UIUserInterfaceStyle(rawValue: value) {
-				UIApplication.topViewController()?.view.window?.overrideUserInterfaceStyle = style
 			}
 		}
 	}

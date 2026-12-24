@@ -1,20 +1,61 @@
 //
 //  SSignTheme.swift
-//  SSign — 曜石暗色配色（A/B 混搭）
+//  SSign — 曜石配色（A/B 混搭）
+//  強調色即時讀設定（Feather.userTintColor），根層 @AppStorage
+//  變化會重繪全 App，所以這裡每次取用都是最新色。
+//  背景／卡片／文字用 dynamic UIColor，淺色模式自動翻面。
 //
 
 import SwiftUI
+import UIKit
+import AltSourceKit
 
 enum SSignTheme {
-	static let background = Color(red: 0x0B / 255, green: 0x0B / 255, blue: 0x10 / 255)
-	static let card = Color(red: 0x14 / 255, green: 0x14 / 255, blue: 0x1C / 255)
-	static let border = Color(red: 0x26 / 255, green: 0x26 / 255, blue: 0x33 / 255)
-	static let accent = Color(red: 0x8B / 255, green: 0x7C / 255, blue: 0xF0 / 255)
-	static let accentBlue = Color(red: 0x5B / 255, green: 0x8D / 255, blue: 0xEF / 255)
-	static let text = Color(red: 0xEC / 255, green: 0xEA / 255, blue: 0xF4 / 255)
-	static let secondaryText = Color(red: 0x9A / 255, green: 0x96 / 255, blue: 0xAD / 255)
+	static let defaultAccentHex = "#8B7CF0"
+
+	/// 目前強調色（設定→外觀選的顏色，沒選過用預設紫）
+	static var accent: Color {
+		Color(hex: UserDefaults.standard.string(forKey: "Feather.userTintColor") ?? defaultAccentHex)
+	}
+
+	/// 舊名相容：跟著強調色走，不再寫死藍色
+	static var accentBlue: Color { accent }
 
 	static var accentGradient: LinearGradient {
-		LinearGradient(colors: [accent, accentBlue], startPoint: .topLeading, endPoint: .bottomTrailing)
+		LinearGradient(
+			colors: [accent, accent.opacity(0.65)],
+			startPoint: .topLeading,
+			endPoint: .bottomTrailing
+		)
 	}
+
+	static let background = Color(uiColor: UIColor { trait in
+		trait.userInterfaceStyle == .dark
+			? UIColor(red: 0x0B / 255, green: 0x0B / 255, blue: 0x10 / 255, alpha: 1)
+			: UIColor(red: 0xF2 / 255, green: 0xF2 / 255, blue: 0xF7 / 255, alpha: 1)
+	})
+
+	static let card = Color(uiColor: UIColor { trait in
+		trait.userInterfaceStyle == .dark
+			? UIColor(red: 0x14 / 255, green: 0x14 / 255, blue: 0x1C / 255, alpha: 1)
+			: UIColor.white
+	})
+
+	static let border = Color(uiColor: UIColor { trait in
+		trait.userInterfaceStyle == .dark
+			? UIColor(red: 0x26 / 255, green: 0x26 / 255, blue: 0x33 / 255, alpha: 1)
+			: UIColor(red: 0xD9 / 255, green: 0xD9 / 255, blue: 0xE3 / 255, alpha: 1)
+	})
+
+	static let text = Color(uiColor: UIColor { trait in
+		trait.userInterfaceStyle == .dark
+			? UIColor(red: 0xEC / 255, green: 0xEA / 255, blue: 0xF4 / 255, alpha: 1)
+			: UIColor(red: 0x14 / 255, green: 0x14 / 255, blue: 0x1C / 255, alpha: 1)
+	})
+
+	static let secondaryText = Color(uiColor: UIColor { trait in
+		trait.userInterfaceStyle == .dark
+			? UIColor(red: 0x9A / 255, green: 0x96 / 255, blue: 0xAD / 255, alpha: 1)
+			: UIColor(red: 0x6B / 255, green: 0x6B / 255, blue: 0x7B / 255, alpha: 1)
+	})
 }

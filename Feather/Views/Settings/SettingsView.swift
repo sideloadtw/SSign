@@ -39,6 +39,7 @@ struct SettingsView: View {
 			Form {
 				_certificatesSection()
 				_signingSection()
+				_appearanceSection()
 				_filesSection()
 				_logSection()
 			}
@@ -129,6 +130,19 @@ extension SettingsView {
 		}
 	}
 
+
+	@ViewBuilder
+	private func _appearanceSection() -> some View {
+		NBSection("外觀", systemName: "paintpalette") {
+			NavigationLink(destination: AppearanceView()) {
+				_row(
+					"外觀與強調色",
+					subtitle: "淺色／深色／跟隨系統，強調色即時生效",
+					systemImage: "circle.lefthalf.filled"
+				)
+			}
+		}
+	}
 
 	@ViewBuilder
 	private func _filesSection() -> some View {

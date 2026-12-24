@@ -9,6 +9,7 @@ import SwiftUI
 import Nuke
 import IDeviceSwift
 import OSLog
+import AltSourceKit
 
 @main
 struct FeatherApp: App {
@@ -18,6 +19,20 @@ struct FeatherApp: App {
 	
 	@StateObject var downloadManager = DownloadManager.shared
 	let storage = Storage.shared
+
+	// 外觀設定（設定→外觀寫入）：根層讀取，變化立刻重繪全 App
+	@AppStorage("Feather.userInterfaceStyle")
+	private var _userInterfaceStyle: Int = UIUserInterfaceStyle.dark.rawValue
+	@AppStorage("Feather.userTintColor")
+	private var _userTintColorHex: String = SSignTheme.defaultAccentHex
+
+	private var _preferredColorScheme: ColorScheme? {
+		switch UIUserInterfaceStyle(rawValue: _userInterfaceStyle) {
+		case .light: .light
+		case .dark: .dark
+		default: nil // 跟隨系統
+		}
+	}
 	
 	var body: some Scene {
 		WindowGroup {
@@ -29,6 +44,8 @@ struct FeatherApp: App {
 					.onOpenURL(perform: _handleURL)
 					.transition(.move(edge: .top).combined(with: .opacity))
 			}
+			.tint(Color(hex: _userTintColorHex))
+			.preferredColorScheme(_preferredColorScheme)
 			.animation(.smooth, value: downloadManager.manualDownloads.description)
 			.onReceive(NotificationCenter.default.publisher(for: .heartbeatInvalidHost)) { _ in
 				DispatchQueue.main.async {
@@ -38,17 +55,26 @@ struct FeatherApp: App {
 					)
 				}
 			}
-			// dear god help me
-			.onAppear {
-				if let style = UIUserInterfaceStyle(rawValue: UserDefaults.standard.integer(forKey: "Feather.userInterfaceStyle")) {
-					UIApplication.topViewController()?.view.window?.overrideUserInterfaceStyle = style
-				}
-				
-				UIApplication.topViewController()?.view.window?.tintColor = UIColor(Color(hex: UserDefaults.standard.string(forKey: "Feather.userTintColor") ?? "#8B7CF0"))
-			}
+			// UIKit 元件（系統彈窗等）同步外觀：直接套所有 window，
+			// 不靠 topViewController（常常拿不到或拿到錯的）
+			.onAppear { _applyWindowAppearance() }
+			.onChange(of: _userInterfaceStyle) { _ in _applyWindowAppearance() }
+			.onChange(of: _userTintColorHex) { _ in _applyWindowAppearance() }
 		}
 	}
 	
+	private func _applyWindowAppearance() {
+		let style = UIUserInterfaceStyle(rawValue: _userInterfaceStyle) ?? .unspecified
+		let tint = UIColor(Color(hex: _userTintColorHex))
+		for scene in UIApplication.shared.connectedScenes {
+			guard let windowScene = scene as? UIWindowScene else { continue }
+			for window in windowScene.windows {
+				window.overrideUserInterfaceStyle = style
+				window.tintColor = tint
+			}
+		}
+	}
+
 	private func _handleURL(_ url: URL) {
 		if url.scheme == "ssign" || url.scheme == "feather" {
 			/// feather://import-certificate?p12=<base64>&mobileprovision=<base64>&password=<base64>

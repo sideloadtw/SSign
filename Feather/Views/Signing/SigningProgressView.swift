@@ -56,7 +56,6 @@ struct SigningProgressView: View {
 			}
 			.padding(20)
 		}
-		.preferredColorScheme(.dark)
 		.interactiveDismissDisabled(!isFinished || _installer.phase.isBusy)
 		.onChange(of: isFinished) { finished in
 			if finished { _autoInstallIfNeeded() }

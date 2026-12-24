@@ -62,7 +62,6 @@ struct AppLogView: View {
 		}
 		.navigationTitle("操作日誌")
 		.navigationBarTitleDisplayMode(.inline)
-		.preferredColorScheme(.dark)
 		.toolbar {
 			ToolbarItemGroup(placement: .topBarTrailing) {
 				Button {

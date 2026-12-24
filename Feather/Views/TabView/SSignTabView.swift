@@ -28,7 +28,6 @@ struct SSignTabView: View {
 				.tabItem { Label(TabEnum.settings.title, systemImage: TabEnum.settings.icon) }
 				.tag(TabEnum.settings)
 		}
-		.preferredColorScheme(.dark)
-		.tint(SSignTheme.accent)
+		// 外觀模式與強調色由 FeatherApp 根層統一套用，這裡不寫死
 	}
 }
