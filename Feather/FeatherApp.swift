@@ -68,6 +68,7 @@ struct FeatherApp: App {
 			.onAppear {
 				_applyWindowAppearance()
 				UpdateChecker.checkOnLaunch()
+				SSignBackup.autoBackupIfNeeded()
 			}
 			.onChange(of: _userInterfaceStyle) { _ in _applyWindowAppearance() }
 			.onChange(of: _userTintColorHex) { _ in _applyWindowAppearance() }

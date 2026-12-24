@@ -41,6 +41,7 @@ struct SettingsView: View {
 				_signingSection()
 				_appearanceSection()
 				_filesSection()
+				_backupSection()
 				_updateSection()
 				_logSection()
 			}
@@ -148,6 +149,14 @@ extension SettingsView {
 	@ViewBuilder
 	private func _filesSection() -> some View {
 		NBSection("檔案與儲存", systemName: "folder") {
+			NavigationLink(destination: StorageSpaceView()) {
+				_row(
+					"儲存空間",
+					subtitle: "專案、已簽名、封存檔占用與清理",
+					systemImage: "internaldrive"
+				)
+			}
+
 			NavigationLink(destination: ArchiveView()) {
 				_row(
 					"封存與壓縮",
@@ -196,6 +205,29 @@ extension SettingsView {
 			}
 		} footer: {
 			Text("清理與重置會先確認，刪除後無法復原。")
+		}
+	}
+
+	@ViewBuilder
+	private func _backupSection() -> some View {
+		NBSection("備份與轉移", systemName: "externaldrive.badge.timemachine") {
+			NavigationLink(destination: BackupRestoreView()) {
+				_row(
+					"備份與還原",
+					subtitle: "匯出／還原設定與軟體源，自動備份",
+					systemImage: "externaldrive.badge.timemachine"
+				)
+			}
+
+			NavigationLink(destination: ImportLCSignBackupView()) {
+				_row(
+					"匯入 LCSign 備份",
+					subtitle: "把 LCSign 的證書與設定轉移到 SSign",
+					systemImage: "square.and.arrow.down.on.square"
+				)
+			}
+		} footer: {
+			Text("SSign 備份不含證書與密碼。LCSign 備份加密且不含證書，匯入只能盡量對應設定。")
 		}
 	}
 
