@@ -296,9 +296,11 @@ final class NodeInstallController: ObservableObject {
 
 	private func _packageIfNeeded(app: AppInfoPresentable) async throws -> URL {
 		if let _packageURL, FileManager.default.fileExists(atPath: _packageURL.path) {
+			onLog?("使用已打包 IPA（\(Self._sizeText(_packageURL))）")
 			return _packageURL
 		}
 		phase = .packaging
+		onLog?("打包 IPA 中（壓縮：\(ArchiveHandler.compressionLabel)）…")
 		let viewModel = self.viewModel
 		do {
 			let packageURL = try await Task.detached {
@@ -307,10 +309,16 @@ final class NodeInstallController: ObservableObject {
 				return try await handler.archive()
 			}.value
 			_packageURL = packageURL
+			onLog?("打包完成，IPA 大小 \(Self._sizeText(packageURL))")
 			return packageURL
 		} catch {
 			throw InstallNodeError.packagingFailed(error.localizedDescription)
 		}
+	}
+
+	private static func _sizeText(_ url: URL) -> String {
+		let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0
+		return String(format: "%.1f MB", Double(size) / 1_048_576)
 	}
 }
 

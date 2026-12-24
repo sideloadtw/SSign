@@ -90,18 +90,29 @@ final class ArchiveHandler: NSObject {
 		return dest
 	}
 	
+	/// 目前壓縮等級的顯示名稱（日誌用）
+	static var compressionLabel: String {
+		ZipCompression.allCases[getCompressionLevel()].label
+	}
+
 	/// 回傳 ZipCompression.allCases 的索引。未設定過預設 DefaultCompression（deflate），
 	/// 不可用 integer(forKey:) 預設 0，否則會變成 NoCompression 打包膨脹數倍。
+	/// SSign v1.4.5：存值若是 NoCompression（舊版預設 0 寫入）一律當 DefaultCompression，
+	/// 無壓縮打包 TikTok 533MB、上傳極慢，不再允許；速度／預設／最佳照常。
 	static func getCompressionLevel() -> Int {
+		let defaultIndex = ZipCompression.allCases.firstIndex(of: .DefaultCompression) ?? 2
 		let defaults = UserDefaults.standard
 		guard defaults.object(forKey: "Feather.compressionLevel") != nil else {
-			return ZipCompression.allCases.firstIndex(of: .DefaultCompression) ?? 2
+			return defaultIndex
 		}
 		let stored = defaults.integer(forKey: "Feather.compressionLevel")
+		let resolved: Int
 		// 舊版存的是 rawValue（DefaultCompression = -1、BestCompression = 9），換算回索引
 		if let match = ZipCompression.allCases.firstIndex(where: { $0.rawValue == stored }) {
-			return match
+			resolved = match
+		} else {
+			resolved = min(max(stored, 0), ZipCompression.allCases.count - 1)
 		}
-		return min(max(stored, 0), ZipCompression.allCases.count - 1)
+		return ZipCompression.allCases[resolved] == .NoCompression ? defaultIndex : resolved
 	}
 }

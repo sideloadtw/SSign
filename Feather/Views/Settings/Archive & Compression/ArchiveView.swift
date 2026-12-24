@@ -19,8 +19,11 @@ struct ArchiveView: View {
 		NBList(.localized("Archive & Compression")) {
 			NBSection("匯出封存") {
 				Picker(.localized("Compression Level"), systemImage: "archivebox", selection: $_compressionLevel) {
+					// SSign v1.4.5：拿掉「無壓縮」，只留速度／預設／最佳
 					ForEach(Array(ZipCompression.allCases.enumerated()), id: \.offset) { index, level in
-						Text(level.label).tag(index)
+						if level != .NoCompression {
+							Text(level.label).tag(index)
+						}
 					}
 				}
 				Toggle(.localized("Show Sheet when Exporting"), systemImage: "square.and.arrow.up", isOn: $_useShareSheet)
@@ -30,6 +33,10 @@ struct ArchiveView: View {
 					.frame(maxWidth: .infinity, alignment: .leading)
 					.fixedSize(horizontal: false, vertical: true)
 			}
+		}
+		.onAppear {
+			// 舊存值（無壓縮 0／rawValue -1、9）正規化成有效索引，避免 Picker 無對應選項
+			_compressionLevel = ArchiveHandler.getCompressionLevel()
 		}
 	}
 }
