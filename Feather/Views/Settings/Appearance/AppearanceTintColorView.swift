@@ -15,7 +15,7 @@ struct AppearanceTintColorView: View {
 	private var _selectedColorHex: String = SSignTheme.defaultAccentHex
 
 	private let _tintOptions: [(name: String, hex: String)] = [
-		("預設金", "#CDAF67"),
+		("預設金", "#B9974F"),
 		("紫", "#8B7CF0"),
 		("薰衣草", "#B496DC"),
 		("莓果", "#FF7A83"),
