@@ -61,6 +61,13 @@ struct SigningView: View {
 				// LCSign 工作區流程：App 資訊卡 → 修改（預設收合，不常改不佔位置）
 				// → 注入插件 → 進階（摺疊）→ 簽名證書 → 底部開始簽名
 				_appInfoCard(for: app)
+				if (_temporaryOptions.appIdentifier ?? app.identifier) == Bundle.main.bundleIdentifier {
+					Section {
+						Label("更新自己請用新加坡節點安裝（本機安裝會隨 App 被取代而中斷，簽名完成後會自動走新加坡節點）。", systemImage: "info.circle")
+							.font(.footnote)
+							.foregroundStyle(.secondary)
+					}
+				}
 				_customizationOptions(for: app)
 				_injectionSection(for: app)
 				_advancedSection(for: app)

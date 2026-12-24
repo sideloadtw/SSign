@@ -96,16 +96,21 @@ final class NodeInstallController: ObservableObject {
 	/// 直接安裝：node 為 nil 時依設定解析（自動選最快／手動選擇）
 	func install(node forcedNode: InstallNode? = nil) async {
 		guard !phase.isBusy, let app else { return }
+		let isSelfUpdate = app.identifier == Bundle.main.bundleIdentifier
 		let node: InstallNode
 		if let forcedNode {
 			node = forcedNode
+		} else if isSelfUpdate {
+			// 更新 SSign 自己一律走新加坡節點（本機伺服器會隨 App 被取代而消失），
+			// 不受自動選節點／手動選本機影響；新加坡路徑不擋同 Bundle ID。
+			node = .singapore
 		} else {
 			node = await InstallNodeManager.resolveInstallNode()
 		}
 
 		// 本機伺服器隨 App 被取代而消失，不能用來更新 SSign 自己；
 		// 新加坡節點在伺服器端，沒這個問題。
-		if node == .local, app.identifier == Bundle.main.bundleIdentifier {
+		if node == .local, isSelfUpdate {
 			phase = .failed(
 				message: "不能用本機安裝更新 SSign 自己，請換新加坡節點重試。",
 				node: node
