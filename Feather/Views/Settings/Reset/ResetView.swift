@@ -14,7 +14,7 @@ import CoreData
 struct ResetView: View {
 	// MARK: Body
 	var body: some View {
-		NBList(.localized("Reset")) {
+		NBList("儲存清理與重置") {
 			_cache()
 			_coredata()
 			_all()
@@ -63,7 +63,7 @@ struct ResetView: View {
 extension ResetView {
 	@ViewBuilder
 	private func _cache() -> some View {
-		Section {
+		NBSection("快取清理") {
 			Button(.localized("Reset Work Cache"), systemImage: "xmark.rectangle.portrait") {
 				Self.resetAlert(title: .localized("Reset Work Cache")) {
 					Self.clearWorkCache()
@@ -83,7 +83,7 @@ extension ResetView {
 	
 	@ViewBuilder
 	private func _coredata() -> some View {
-		Section {
+		NBSection("資料清理") {
 			Button(.localized("Reset Sources"), systemImage: "xmark.circle") {
 				Self.resetAlert(
 					title: .localized("Reset Sources"),
@@ -124,7 +124,7 @@ extension ResetView {
 	
 	@ViewBuilder
 	private func _all() -> some View {
-		Section {
+		NBSection("全部重置") {
 			Button(.localized("Reset Settings"), systemImage: "xmark.octagon") {
 				Self.resetAlert(title: .localized("Reset Settings")) {
 					Self.resetUserDefaults()

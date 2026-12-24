@@ -22,10 +22,12 @@ public struct NBListAdaptable<Content>: View where Content: View {
 				_content
 			}
 			.listStyle(.plain)
+			.labelStyle(NBAlignedLabelStyle())
 		} else {
 			NBGrid {
 				_content
 			}
+			.labelStyle(NBAlignedLabelStyle())
 		}
 	}
 }

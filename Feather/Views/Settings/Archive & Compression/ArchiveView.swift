@@ -17,18 +17,18 @@ struct ArchiveView: View {
 	// MARK: Body
 	var body: some View {
 		NBList(.localized("Archive & Compression")) {
-			Section {
+			NBSection("匯出封存") {
 				Picker(.localized("Compression Level"), systemImage: "archivebox", selection: $_compressionLevel) {
 					ForEach(ZipCompression.allCases, id: \.rawValue) { level in
 						Text(level.label).tag(level)
 					}
 				}
-			}
-			
-			Section {
 				Toggle(.localized("Show Sheet when Exporting"), systemImage: "square.and.arrow.up", isOn: $_useShareSheet)
 			} footer: {
 				Text(.localized("Toggling show sheet will present a share sheet after exporting to your files."))
+					.multilineTextAlignment(.leading)
+					.frame(maxWidth: .infinity, alignment: .leading)
+					.fixedSize(horizontal: false, vertical: true)
 			}
 		}
 	}

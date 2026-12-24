@@ -23,9 +23,13 @@ public struct NBTitleWithSubtitleView: View {
 			Text(_title)
 				.font(.headline)
 				.foregroundColor(.primary)
+				.multilineTextAlignment(.leading)
+				.fixedSize(horizontal: false, vertical: true)
 			Text(_subtitle)
 				.font(.subheadline)
 				.foregroundColor(.secondary)
+				.multilineTextAlignment(.leading)
+				.fixedSize(horizontal: false, vertical: true)
 		}
 		.padding(.vertical, 2)
 		.lineLimit(_linelimit)

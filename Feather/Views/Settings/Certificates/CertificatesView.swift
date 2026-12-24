@@ -42,19 +42,19 @@ struct CertificatesView: View {
 				_cellButton(for: cert, at: index)
 			}
 		}
-		.navigationTitle(.localized("Certificates"))
+		.navigationTitle("憑證庫")
 		.overlay {
 			if _certificates.isEmpty {
 				if #available(iOS 17, *) {
 					ContentUnavailableView {
-						Label(.localized("No Certificates"), systemImage: "questionmark.folder.fill")
+						Label("憑證庫是空的", systemImage: "questionmark.folder.fill")
 					} description: {
-						Text(.localized("Get started signing by importing your first certificate."))
+						Text("匯入第一組 P12 憑證與描述檔，開始簽名。")
 					} actions: {
 						Button {
 							_isAddingPresenting = true
 						} label: {
-							NBButton(.localized("Import"), style: .text)
+							NBButton("匯入憑證", style: .text)
 						}
 					}
 				}
@@ -107,7 +107,7 @@ extension CertificatesView {
 			CertificatesCellView(
 				cert: cert
 			)
-			.padding()
+			.padding(16)
 			.background(
 				RoundedRectangle(cornerRadius: cornerRadius)
 					.fill(Color(uiColor: .quaternarySystemFill))

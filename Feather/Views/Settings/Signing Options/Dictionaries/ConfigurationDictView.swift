@@ -19,10 +19,14 @@ struct ConfigurationDictView: View {
 	var body: some View {
 		NBList(title, type: .list) {
 			ForEach(dataDict.sorted(by: { $0.key < $1.key }), id: \.key) { key, value in
-				Section(key) {
-					Text(value).swipeActions(edge: .trailing) {
-						_actions(key: key)
-					}
+				NBSection(key) {
+					Text(value)
+						.multilineTextAlignment(.leading)
+						.frame(maxWidth: .infinity, alignment: .leading)
+						.fixedSize(horizontal: false, vertical: true)
+						.swipeActions(edge: .trailing) {
+							_actions(key: key)
+						}
 				}
 			}
 		}

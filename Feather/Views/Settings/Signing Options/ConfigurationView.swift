@@ -16,8 +16,8 @@ struct ConfigurationView: View {
 	
 	// MARK: Body
 	var body: some View {
-		NBList(.localized("Signing Options")) {
-			Section {
+		NBList("簽名預設") {
+			NBSection("自動替換規則") {
 				NavigationLink(destination: ConfigurationDictView(
 					title: .localized("Display Names"),
 					dataDict: $_optionsManager.options.displayNames
@@ -34,6 +34,9 @@ struct ConfigurationView: View {
 				}
 			}footer: {
 				Text(.localized("This allows you to set rules for automatically replacing the Bundle ID/Display Name when signing an app."))
+					.multilineTextAlignment(.leading)
+					.frame(maxWidth: .infinity, alignment: .leading)
+					.fixedSize(horizontal: false, vertical: true)
 			}
 			SigningOptionsView(options: $_optionsManager.options)
 		}

@@ -14,6 +14,8 @@ struct SourceAppsTableRepresentableView: UIViewRepresentable {
 	@Binding var searchText: String
 	@Binding var sortOption: SourceAppsView.SortOption
 	@Binding var sortAscending: Bool
+	/// 源顯示方式：是否顯示軟體源公告列
+	var showAnnouncements: Bool = true
 	var onSelect: (SourceAppsView.SourceAppRoute) -> Void
 	
 	func makeUIView(context: Context) -> UITableView {
@@ -30,6 +32,7 @@ struct SourceAppsTableRepresentableView: UIViewRepresentable {
 		}
 		
 		if
+			showAnnouncements,
 			let firstSource = sourceContexts.first,
 			sourceContexts.count == 1,
 			let news = firstSource.repository.news,
@@ -38,7 +41,7 @@ struct SourceAppsTableRepresentableView: UIViewRepresentable {
 			let header = UIHostingController(rootView: SourceNewsView(news: news))
 			header.view.translatesAutoresizingMaskIntoConstraints = true
 			header.view.backgroundColor = .clear
-			let fixedHeight: CGFloat = 161
+			let fixedHeight = SourceNewsView.headerHeight(newsCount: news.count)
 			let width = tableView.bounds.width
 			header.view.frame = CGRect(origin: .zero, size: CGSize(width: width, height: fixedHeight))
 
@@ -71,6 +74,24 @@ struct SourceAppsTableRepresentableView: UIViewRepresentable {
 		
 		if sourcesChanged || searchChanged || sortOptionChanged || sortDirectionChanged {
 			context.coordinator.invalidateCache()
+		}
+
+		// 公告顯示開關切換時重建表頭
+		let shouldShowHeader = showAnnouncements
+			&& sourceContexts.count == 1
+			&& !(sourceContexts.first?.repository.news?.isEmpty ?? true)
+		if shouldShowHeader, tableView.tableHeaderView == nil,
+		   let news = sourceContexts.first?.repository.news {
+			let header = UIHostingController(rootView: SourceNewsView(news: news))
+			header.view.translatesAutoresizingMaskIntoConstraints = true
+			header.view.backgroundColor = .clear
+			header.view.frame = CGRect(
+				origin: .zero,
+				size: CGSize(width: tableView.bounds.width, height: SourceNewsView.headerHeight(newsCount: news.count))
+			)
+			tableView.tableHeaderView = header.view
+		} else if !shouldShowHeader, tableView.tableHeaderView != nil {
+			tableView.tableHeaderView = nil
 		}
 	}
 	
@@ -163,7 +184,8 @@ extension SourceAppsTableRepresentableView { class Coordinator: NSObject, UITabl
 			}
 			
 			let formatter = DateFormatter()
-			formatter.dateFormat = "MMMM d, yyyy"
+			formatter.locale = Locale(identifier: "zh_TW")
+			formatter.dateFormat = "yyyy 年 M 月 d 日"
 			
 			let grouped = Dictionary(grouping: sorted) {
 				$0.app.currentDate?.date.stripTime() ?? .distantPast
@@ -236,6 +258,7 @@ extension SourceAppsTableRepresentableView { class Coordinator: NSObject, UITabl
 		cell.contentConfiguration = UIHostingConfiguration {
 			SourceAppsCellView(sourceURL: entry.sourceURL, source: entry.source, app: entry.app)
 		}
+		.margins(.horizontal, 16)
 		return cell
 	}
 	
@@ -259,18 +282,21 @@ extension SourceAppsTableRepresentableView { class Coordinator: NSObject, UITabl
 		let title: String
 		
 		switch sortOption {
-		case .default: title = .localized("%lld Apps", arguments: _sortedApps.count)
+		case .default: title = "共 \(_sortedApps.count) 個 App"
 		case .name, .date: title = _sortedSectionTitles[section]
 		}
 		
 		headerView?.contentConfiguration = UIHostingConfiguration {
-			HStack {
+			HStack(alignment: .center, spacing: 12) {
 				Text(verbatim: title)
-				Spacer()
+					.multilineTextAlignment(.leading)
+					.fixedSize(horizontal: false, vertical: true)
+				Spacer(minLength: 0)
 			}
 			.font(.headline)
 			.padding(.vertical, 2)
 		}
+		.margins(.horizontal, 16)
 		
 		return headerView
 	}
@@ -296,7 +322,7 @@ extension SourceAppsTableRepresentableView { class Coordinator: NSObject, UITabl
 			previewProvider: nil
 		) { _ in
 			let versionsMenu = UIMenu(
-				title: .localized("Copy Download URLs"),
+				title: "複製下載連結",
 				image: UIImage(systemName: "list.bullet"),
 				children: self._contextActions(for: entry.app, with: { _, url in
 					UIPasteboard.general.string = url?.absoluteString
@@ -304,7 +330,7 @@ extension SourceAppsTableRepresentableView { class Coordinator: NSObject, UITabl
 			)
 			
 			let downloadsMenu = UIMenu(
-				title: .localized("Previous Versions"),
+				title: "下載歷史版本",
 				image: UIImage(systemName: "square.and.arrow.down.on.square"),
 				children: self._contextActions(for: entry.app, with: { version, url in
 					if let url {

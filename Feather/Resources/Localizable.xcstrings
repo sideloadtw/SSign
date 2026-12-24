@@ -1031,6 +1031,23 @@
         }
       }
     },
+    "Ad-hoc": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ad-hoc"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ad-hoc（臨時簽名）"
+          }
+        }
+      }
+    },
     "Add": {
       "extractionState": "manual",
       "localizations": {
@@ -2495,6 +2512,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "封存與壓縮"
+          }
+        }
+      }
+    },
+    "Archives": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archives"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "封存檔"
           }
         }
       }
@@ -4372,6 +4406,23 @@
         }
       }
     },
+    "Copy Download URL": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy Download URL"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "複製下載連結"
+          }
+        }
+      }
+    },
     "Copy Download URLs": {
       "extractionState": "manual",
       "localizations": {
@@ -5921,6 +5972,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "下載更新"
+          }
+        }
+      }
+    },
+    "Downloading": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloading"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下載中"
           }
         }
       }
@@ -11599,6 +11667,23 @@
         }
       }
     },
+    "Learn more about how to setup a repository...": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Learn more about how to setup a repository..."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "了解如何建立軟體源…"
+          }
+        }
+      }
+    },
     "Learn more about how to setup a repository…": {
       "extractionState": "manual",
       "localizations": {
@@ -12052,6 +12137,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "合併權限（Entitlements）"
+          }
+        }
+      }
+    },
+    "Minimum OS": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Minimum OS"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最低系統版本"
           }
         }
       }
@@ -13582,6 +13684,23 @@
         }
       }
     },
+    "No release notes available": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No release notes available"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沒有更新說明"
+          }
+        }
+      }
+    },
     "No Repositories": {
       "extractionState": "manual",
       "localizations": {
@@ -13732,6 +13851,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "沒有可複製的軟體源"
+          }
+        }
+      }
+    },
+    "No sources to export": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No sources to export"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沒有可匯出的軟體源"
           }
         }
       }
@@ -14112,6 +14248,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "開啟"
+          }
+        }
+      }
+    },
+    "Open an [issue](https://github.com/claration/Feather/issues) on GitHub if you want your source to be featured.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open an [issue](https://github.com/claration/Feather/issues) on GitHub if you want your source to be featured."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "想讓你的軟體源出現在精選清單，請到 GitHub 開 issue。"
           }
         }
       }
@@ -14587,6 +14740,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "在「檔案」中開啟"
+          }
+        }
+      }
+    },
+    "Open in Finder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open in Finder"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Finder 中開啟"
           }
         }
       }
@@ -15241,6 +15411,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "請到設定匯入有效的證書"
+          }
+        }
+      }
+    },
+    "PlugIns": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PlugIns"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "擴充功能"
           }
         }
       }
@@ -21078,6 +21265,23 @@
         }
       }
     },
+    "Success": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Success"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "成功"
+          }
+        }
+      }
+    },
     "Supports importing from KravaSign/MapleSign and ESign.": {
       "extractionState": "manual",
       "localizations": {
@@ -22687,6 +22891,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "未知"
+          }
+        }
+      }
+    },
+    "Unsigned": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unsigned"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未簽名"
           }
         }
       }

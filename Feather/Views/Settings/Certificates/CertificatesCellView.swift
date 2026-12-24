@@ -16,7 +16,7 @@ struct CertificatesCellView: View {
 	
 	// MARK: Body
 	var body: some View {
-		VStack(spacing: 6) {
+		VStack(alignment: .leading, spacing: 6) {
 			let title = {
 				var title = cert.nickname ?? data?.Name ?? .localized("Unknown")
 				
@@ -50,7 +50,7 @@ extension CertificatesCellView {
 	@ViewBuilder
 	private func _certInfoPill(data: CertificatePair) -> some View {
 		let pillItems = _buildPills(from: data)
-		HStack(spacing: 6) {
+		HStack(alignment: .center, spacing: 6) {
 			ForEach(pillItems.indices, id: \.hashValue) { index in
 				let pill = pillItems[index]
 				NBPillView(
@@ -62,6 +62,7 @@ extension CertificatesCellView {
 				)
 			}
 		}
+		.frame(maxWidth: .infinity, alignment: .leading)
 	}
 	
 	private func _buildPills(from cert: CertificatePair) -> [NBPillItem] {

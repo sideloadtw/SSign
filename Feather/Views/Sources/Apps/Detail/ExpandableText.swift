@@ -1,10 +1,7 @@
 //
 //  ExpandableText.swift
-//  Feather
+//  SSign — 可展開文字（介紹／更新說明，左對齊）
 //
-//  Created by samsam on 7/26/25.
-//
-
 
 import SwiftUI
 
@@ -16,40 +13,43 @@ struct ExpandableText: View {
 	@State private var truncated: Bool = false
 
 	var body: some View {
-		VStack(alignment: .leading, spacing: 4) {
+		VStack(alignment: .leading, spacing: 6) {
 			Text(text)
+				.font(.system(size: 15))
+				.lineSpacing(3)
+				.multilineTextAlignment(.leading)
+				.frame(maxWidth: .infinity, alignment: .leading)
+				.fixedSize(horizontal: false, vertical: true)
 				.lineLimit(expanded ? nil : lineLimit)
 				.background(
 					Text(text)
-						.lineLimit(lineLimit)
+						.font(.system(size: 15))
+						.lineSpacing(3)
+						.lineLimit(nil)
 						.background(GeometryReader { proxy in
 							Color.clear
 								.onAppear {
 									let totalHeight = proxy.size.height
-									let lineHeight = UIFont.preferredFont(forTextStyle: .body).lineHeight
-									truncated = totalHeight > lineHeight * CGFloat(lineLimit)
+									let lineHeight = UIFont.systemFont(ofSize: 15).lineHeight + 3
+									truncated = totalHeight > lineHeight * CGFloat(lineLimit) + 1
 								}
 						})
 						.hidden()
 				)
-				.onTapGesture {pGesture in
-					withAnimation {
-						expanded.toggle()
-					}
-				}
 
 			if truncated {
-				Button(action: {
+				Button {
 					withAnimation {
 						expanded.toggle()
 					}
-				}) {
-					Text(expanded ? .localized("Less") : .localized("More"))
-						.font(.caption)
-						.foregroundColor(.accentColor)
+				} label: {
+					Text(expanded ? "收合" : "顯示更多")
+						.font(.system(size: 13, weight: .semibold))
+						.foregroundStyle(SSignTheme.accent)
+						.frame(minHeight: 28)
 				}
+				.buttonStyle(.plain)
 			}
 		}
 	}
 }
-

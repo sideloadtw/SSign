@@ -96,6 +96,7 @@ struct FRAppIconView: View {
 					.appIconStyle(size: size)
 			}
 		}
+		.frame(width: size, height: size)
 		.task(id: "\(appearance.rawValue)\(selectedColorHex)\(shouldTintIcons)\(shouldChangeIconsBasedOffStyle)") {
 			_load()
 		}

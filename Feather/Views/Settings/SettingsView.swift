@@ -2,32 +2,28 @@
 //  SettingsView.swift
 //  SSign
 //
-//  Created by samara on 10.04.2025.
+//  SSign v1.4 組F：設定頁照 LCSign 重組，只留 Travis 已勾選項。
+//  證書／簽名與安裝／外觀／檔案與儲存／日誌；未勾選的快捷安裝、
+//  關於頁、主題包等入口不出現。暗色簡潔、左對齊、繁體中文。
 //
 
 import SwiftUI
 import NimbleViews
 import UIKit
-import Darwin
-import IDeviceSwift
 
 // MARK: - View
 struct SettingsView: View {
 	@AppStorage("feather.selectedCert") private var _storedSelectedCert: Int = 0
-	// SSign v1.2 安裝節點（鍵名與 InstallNodeSettings 一致）
-	@AppStorage("SSign.installNodeMode") private var _installNodeMode: Int = 0
-	@AppStorage("SSign.installNodeURL") private var _installNodeURL: String = ""
-	@AppStorage("SSign.installNodeToken") private var _installNodeToken: String = ""
 	@State private var _currentIcon: String? = UIApplication.shared.alternateIconName
-	
+
 	// MARK: Fetch
 	@FetchRequest(
 		entity: CertificatePair.entity(),
 		sortDescriptors: [NSSortDescriptor(keyPath: \CertificatePair.date, ascending: false)],
 		animation: .snappy
 	) private var _certificates: FetchedResults<CertificatePair>
-	
-	private var selectedCertificate: CertificatePair? {
+
+	private var _selectedCertificate: CertificatePair? {
 		guard
 			_storedSelectedCert >= 0,
 			_storedSelectedCert < _certificates.count
@@ -37,72 +33,15 @@ struct SettingsView: View {
 		return _certificates[_storedSelectedCert]
 	}
 
-    
-    
 	// MARK: Body
 	var body: some View {
-		NBNavigationView(.localized("Settings")) {
+		NBNavigationView("設定") {
 			Form {
-				_about()
-                
-				Section {
-					NavigationLink(destination: AppearanceView()) {
-						Label(.localized("Appearance"), systemImage: "paintbrush")
-					}
-					NavigationLink(destination: AppIconView(currentIcon: $_currentIcon)) {
-						Label(.localized("App Icon"), systemImage: "app.badge")
-					}
-				}
-                
-				NBSection(.localized("Certificates")) {
-                    
-					if let cert = selectedCertificate {
-						CertificatesCellView(cert: cert)
-					} else {
-						Text(.localized("No Certificate"))
-							.font(.footnote)
-							.foregroundColor(.disabled())
-					}
-					NavigationLink(destination: CertificatesView()) {
-						Label(.localized("Certificates"), systemImage: "checkmark.seal")
-					}
-                 
-				} footer: {
-					Text(.localized("Add and manage certificates used for signing applications."))
-				}
-                
-				NBSection(.localized("Features")) {
-					NavigationLink(destination: ConfigurationView()) {
-						Label(.localized("Signing Options"), systemImage: "signature")
-					}
-					NavigationLink(destination: ArchiveView()) {
-						Label(.localized("Archive & Compression"), systemImage: "archivebox")
-					}
-					NavigationLink(destination: InstallationView()) {
-						Label(.localized("Installation"), systemImage: "arrow.down.circle")
-					}
-					// SSign v1.2
-					NavigationLink(destination: QuickInstallView()) {
-						Label("快捷安裝", systemImage: "bolt.fill")
-					}
-					NavigationLink(destination: AppLogView()) {
-						Label("日誌", systemImage: "doc.text.magnifyingglass")
-					}
-				} footer: {
-					Text(.localized("Configure the apps way of installing, its zip compression levels, and custom modifications to apps."))
-				}
-
-				_installNodeSection()
-
-				_directories()
-                
-				Section {
-					NavigationLink(destination: ResetView()) {
-						Label(.localized("Reset"), systemImage: "trash")
-					}
-				} footer: {
-					Text(.localized("Reset the applications sources, certificates, apps, and general contents."))
-				}
+				_certificatesSection()
+				_signingSection()
+				_appearanceSection()
+				_filesSection()
+				_logSection()
 			}
 		}
 	}
@@ -110,56 +49,164 @@ struct SettingsView: View {
 
 // MARK: - View extension
 extension SettingsView {
+	/// 統一列樣式：圖示欄寬由 NBAlignedLabelStyle 對齊，
+	/// 標題與副標題全寬左對齊。
 	@ViewBuilder
-	private func _about() -> some View {
-		Section {
-			NavigationLink(destination: AboutView()) {
-				Label {
-					Text(verbatim: "關於 SSign")
-				} icon: {
-					FRAppIconView(size: 23)
+	private func _row(
+		_ title: String,
+		subtitle: String,
+		systemImage: String
+	) -> some View {
+		Label {
+			NBTitleWithSubtitleView(title: title, subtitle: subtitle)
+		} icon: {
+			Image(systemName: systemImage)
+				.foregroundStyle(SSignTheme.accent)
+		}
+	}
+
+	@ViewBuilder
+	private func _certificatesSection() -> some View {
+		NBSection(
+			"證書",
+			secondary: "\(_certificates.count) 組",
+			systemName: "checkmark.seal"
+		) {
+			if let cert = _selectedCertificate {
+				VStack(alignment: .leading, spacing: 4) {
+					Text("目前證書")
+						.font(.caption)
+						.foregroundStyle(.secondary)
+						.frame(maxWidth: .infinity, alignment: .leading)
+					CertificatesCellView(cert: cert)
 				}
+			} else {
+				_row(
+					"尚未選擇證書",
+					subtitle: "匯入 P12 憑證與描述檔後才能簽名",
+					systemImage: "exclamationmark.seal"
+				)
 			}
-		}
-	}
 
-	// SSign v1.2：安裝節點選擇
-	@ViewBuilder
-	private func _installNodeSection() -> some View {
-		NBSection("安裝節點") {
-			Picker("安裝方式", systemImage: "server.rack", selection: $_installNodeMode) {
-				Text("本機安裝").tag(0)
-				Text("伺服器節點").tag(1)
-			}
-			if _installNodeMode == 1 {
-				TextField("節點 URL（留空用預設新加坡節點）", text: $_installNodeURL)
-					.textInputAutocapitalization(.never)
-					.autocorrectionDisabled()
-					.keyboardType(.URL)
-				SecureField("節點 Token", text: $_installNodeToken)
-					.textInputAutocapitalization(.never)
-					.autocorrectionDisabled()
+			NavigationLink(destination: CertificatesView()) {
+				_row(
+					"憑證庫",
+					subtitle: "匯入、切換與管理簽名證書",
+					systemImage: "folder.badge.gearshape"
+				)
 			}
 		} footer: {
-			Text("本機安裝：用裝置內建伺服器安裝。伺服器節點：把已簽名 IPA 上傳到你的節點（POST /upload）再用 itms-services 安裝，節點與 manifest 都必須是 HTTPS；上傳失敗會自動退回本機安裝。URL 留空用預設節點 https://sideloadtw.duckdns.org/ssign-node，Token 必填。僅適用「安裝方式＝Server」，idevice 模式不經過節點。")
+			Text("簽名會使用目前證書；點憑證庫可切換或匯入新的證書。")
 		}
 	}
 
+	@ViewBuilder
+	private func _signingSection() -> some View {
+		NBSection("簽名與安裝", systemName: "signature") {
+			NavigationLink(destination: ConfigurationView()) {
+				_row(
+					"簽名預設",
+					subtitle: "預設簽名選項與自動替換規則",
+					systemImage: "slider.horizontal.3"
+				)
+			}
+
+			// 安裝節點入口（本機／新加坡、延遲、Token 都在該頁）
+			NavigationLink(destination: InstallationView()) {
+				_row(
+					"安裝節點",
+					subtitle: "選擇本機或新加坡節點安裝",
+					systemImage: "server.rack"
+				)
+			}
+		}
+	}
 
 	@ViewBuilder
-	private func _directories() -> some View {
-		NBSection(.localized("Misc")) {
-			Button(.localized("Open Documents"), systemImage: "folder") {
+	private func _appearanceSection() -> some View {
+		NBSection("外觀", systemName: "paintbrush") {
+			NavigationLink(destination: AppearanceView()) {
+				_row(
+					"外觀與強調色",
+					subtitle: "外觀模式、自訂強調色與列表樣式",
+					systemImage: "paintpalette"
+				)
+			}
+
+			NavigationLink(destination: AppIconView(currentIcon: $_currentIcon)) {
+				_row(
+					"App 圖示",
+					subtitle: "切換主畫面圖示",
+					systemImage: "app.badge"
+				)
+			}
+		}
+	}
+
+	@ViewBuilder
+	private func _filesSection() -> some View {
+		NBSection("檔案與儲存", systemName: "folder") {
+			NavigationLink(destination: ArchiveView()) {
+				_row(
+					"封存與壓縮",
+					subtitle: "匯出 IPA 的壓縮等級與分享方式",
+					systemImage: "archivebox"
+				)
+			}
+
+			Button {
 				UIApplication.open(URL.documentsDirectory.toSharedDocumentsURL()!)
+			} label: {
+				_row(
+					"開啟文件資料夾",
+					subtitle: "在「檔案」App 查看 SSign 文件",
+					systemImage: "folder"
+				)
 			}
-			Button(.localized("Open Archives"), systemImage: "folder") {
+
+			Button {
 				UIApplication.open(FileManager.default.archives.toSharedDocumentsURL()!)
+			} label: {
+				_row(
+					"開啟封存資料夾",
+					subtitle: "已匯出的 IPA 封存檔",
+					systemImage: "folder"
+				)
 			}
-			Button(.localized("Open Certificates"), systemImage: "folder") {
+
+			Button {
 				UIApplication.open(FileManager.default.certificates.toSharedDocumentsURL()!)
+			} label: {
+				_row(
+					"開啟證書資料夾",
+					subtitle: "已匯入的憑證與描述檔",
+					systemImage: "folder"
+				)
+			}
+
+			NavigationLink(destination: ResetView()) {
+				_row(
+					"儲存清理與重置",
+					subtitle: "清理快取、專案、證書與設定",
+					systemImage: "trash"
+				)
+				.foregroundStyle(.red)
 			}
 		} footer: {
-			Text(.localized("All of the apps files are contained in the documents directory, here are some quick links to these."))
+			Text("清理與重置會先確認，刪除後無法復原。")
+		}
+	}
+
+	@ViewBuilder
+	private func _logSection() -> some View {
+		NBSection("日誌", systemName: "doc.text.magnifyingglass") {
+			NavigationLink(destination: AppLogView()) {
+				_row(
+					"操作日誌",
+					subtitle: "查看、分享匯出或清除操作記錄",
+					systemImage: "doc.text.magnifyingglass"
+				)
+			}
 		}
 	}
 }

@@ -54,7 +54,7 @@ struct CertificatesInfoView: View {
 extension CertificatesInfoView {
 	@ViewBuilder
 	private func _infoSection(data: Certificate) -> some View {
-		NBSection(.localized("Info")) {
+		NBSection("憑證資訊") {
 			_info(.localized("Name"), description: data.Name)
 			_info(.localized("AppID Name"), description: data.AppIDName)
 			_info(.localized("Team Name"), description: data.TeamName)
@@ -76,7 +76,7 @@ extension CertificatesInfoView {
 	private func _entitlementsSection(data: Certificate) -> some View {
 		if let entitlements = data.Entitlements {
 			Section {
-				NavigationLink(.localized("View Entitlements")) {
+				NavigationLink("查看權限能力") {
 					CertificatesInfoEntitlementView(entitlements: entitlements)
 				}
 			}
@@ -85,7 +85,7 @@ extension CertificatesInfoView {
 	
 	@ViewBuilder
 	private func _miscSection(data: Certificate) -> some View {
-		NBSection(.localized("Misc")) {
+		NBSection("裝置與團隊") {
 			_disclosure(.localized("Platform"), keys: data.Platform)
 			
 			if let all = data.ProvisionsAllDevices {
@@ -108,6 +108,8 @@ extension CertificatesInfoView {
 	private func _info(_ title: String, description: String) -> some View {
 		LabeledContent(title) {
 			Text(description)
+				.multilineTextAlignment(.trailing)
+				.fixedSize(horizontal: false, vertical: true)
 		}
 		.copyableText(description)
 	}
@@ -118,6 +120,9 @@ extension CertificatesInfoView {
 			ForEach(keys, id: \.self) { key in
 				Text(key)
 					.foregroundStyle(.secondary)
+					.multilineTextAlignment(.leading)
+					.frame(maxWidth: .infinity, alignment: .leading)
+					.fixedSize(horizontal: false, vertical: true)
 					.copyableText(key)
 			}
 		}

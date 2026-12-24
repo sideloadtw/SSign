@@ -27,10 +27,10 @@ struct CertificatesAddView: View {
 	
 	// MARK: Body
 	var body: some View {
-		NBNavigationView(.localized("New Certificate"), displayMode: .inline) {
+		NBNavigationView("匯入憑證", displayMode: .inline) {
 			Form {
-				NBSection(.localized("Files")) {
-					_importButton(.localized("Import Certificate File"), file: _p12URL) {
+				NBSection("憑證檔案") {
+					_importButton("選擇 P12 憑證檔案", file: _p12URL) {
 						_isImportingP12Presenting = true
 					}
 					#if targetEnvironment(macCatalyst)
@@ -42,7 +42,7 @@ struct CertificatesAddView: View {
 						_p12URL = url
 					}
 					#endif
-					_importButton(.localized("Import Provisioning File"), file: _provisionURL) {
+					_importButton("選擇描述檔（mobileprovision）", file: _provisionURL) {
 						_isImportingMobileProvisionPresenting = true
 					}
 					#if targetEnvironment(macCatalyst)
@@ -55,13 +55,16 @@ struct CertificatesAddView: View {
 					}
 					#endif
 				}
-				NBSection(.localized("Password")) {
+				NBSection("憑證密碼") {
 					SecureField(.localized("Enter Password"), text: $_p12Password)
 				} footer: {
 					Text(.localized("Enter the password associated with the private key. Leave it blank if theres no password required."))
+						.multilineTextAlignment(.leading)
+						.frame(maxWidth: .infinity, alignment: .leading)
+						.fixedSize(horizontal: false, vertical: true)
 				}
 				
-				Section {
+				NBSection("備註名稱") {
 					TextField(.localized("Nickname (Optional)"), text: $_certificateName)
 				}
 			}

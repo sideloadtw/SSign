@@ -37,14 +37,14 @@ struct AppIconView: View {
 	
 	// dont translate
 	var sections: [String: [AltIcon]] = [
-		"主要": [
+		"預設圖示": [
 			AltIcon(displayName: "SSign", author: "Samara", key: nil),
 			AltIcon(displayName: "SSign（macOS 風格）", author: "Samara", key: "V2Mac"),
 			AltIcon(displayName: "SSign v1", author: "Samara", key: "V1"),
 			AltIcon(displayName: "SSign v1（macOS 風格）", author: "Samara", key: "V1Mac"),
 			AltIcon(displayName: "SSign v0", author: "Samara", key: "V0")
 		],
-		"Wingio": [
+		"其他作者": [
 			AltIcon(displayName: "SSign", author: "Wingio", key: "Wing"),
 		]
 	]
@@ -79,7 +79,7 @@ extension AppIconView {
 				currentIcon = UIApplication.shared.alternateIconName
 			}
 		} label: {
-			HStack(spacing: 18) {
+			HStack(spacing: 16) {
 				Image(uiImage: icon.image)
 					.appIconStyle()
 				
@@ -91,6 +91,7 @@ extension AppIconView {
 				
 				if currentIcon == icon.key {
 					Image(systemName: "checkmark").bold()
+						.frame(width: 28, alignment: .center)
 				}
 			}
 		}

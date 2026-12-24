@@ -34,7 +34,7 @@ struct SigningDylibView: View {
 	var body: some View {
 		NBList("依賴編輯", type: .list) {
 			Group {
-				NBSection("App 內依賴", secondary: "\(_appDylibs.count) 條") {
+				NBSection("主程式依賴", secondary: "\(_appDylibs.count) 條", systemName: "link") {
 					if _appDylibs.isEmpty {
 						Text("主執行檔沒有 @rpath／@executable_path 依賴。")
 							.font(.footnote)
@@ -46,15 +46,19 @@ struct SigningDylibView: View {
 					}
 				} footer: {
 					Text("關閉開關＝簽名時移除這條依賴；點鉛筆可修改 load path。")
+						.multilineTextAlignment(.leading)
+						.frame(maxWidth: .infinity, alignment: .leading)
+						.fixedSize(horizontal: false, vertical: true)
 				}
 
-				NBSection("新增依賴", secondary: "\(options?.dependencyAdditions.count ?? 0) 條") {
+				NBSection("新增依賴", secondary: "\(options?.dependencyAdditions.count ?? 0) 條", systemName: "plus.circle") {
 					if let additions = options?.dependencyAdditions, !additions.isEmpty {
 						ForEach(additions, id: \.self) { path in
 							HStack(spacing: 12) {
 								Text(verbatim: path)
 									.font(.footnote.monospaced())
 									.truncationMode(.middle)
+									.frame(maxWidth: .infinity, alignment: .leading)
 								Spacer()
 								Button(role: .destructive) {
 									_removeAddition(path)
@@ -75,11 +79,14 @@ struct SigningDylibView: View {
 					}
 				} footer: {
 					Text("例如 @executable_path/Frameworks/X.dylib。對應檔案必須已存在於 App 內（或同時注入），否則啟動會閃退。")
+						.multilineTextAlignment(.leading)
+						.frame(maxWidth: .infinity, alignment: .leading)
+						.fixedSize(horizontal: false, vertical: true)
 				}
 			}
 			.disabled(options == nil)
 
-			NBSection("系統依賴", secondary: "\(_systemDylibs.count) 條") {
+			NBSection("系統依賴", secondary: "\(_systemDylibs.count) 條", systemName: "gearshape") {
 				if _systemDylibs.isEmpty {
 					Text("沒有系統依賴。")
 						.font(.footnote)
@@ -98,6 +105,9 @@ struct SigningDylibView: View {
 				}
 			} footer: {
 				Text("修改、新增與移除都會在簽名時套用到主執行檔。路徑寫錯、檔案不存在或架構不符，App 啟動時會閃退；不確定就不要改。")
+					.multilineTextAlignment(.leading)
+					.frame(maxWidth: .infinity, alignment: .leading)
+					.fixedSize(horizontal: false, vertical: true)
 			}
 		}
 		.onAppear(perform: _loadDylibs)
@@ -135,6 +145,7 @@ extension SigningDylibView {
 			HStack(spacing: 12) {
 				SigningToggleCellView(
 					title: dylib,
+					systemImage: "link",
 					options: $options,
 					arrayKeyPath: \.disInjectionFiles
 				)
@@ -156,6 +167,7 @@ extension SigningDylibView {
 						.font(.footnote.monospaced())
 						.foregroundColor(.secondary)
 						.truncationMode(.middle)
+						.frame(maxWidth: .infinity, alignment: .leading)
 					Spacer()
 					Button("還原") {
 						_restoreEdit(for: dylib)

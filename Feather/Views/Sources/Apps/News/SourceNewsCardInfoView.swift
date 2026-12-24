@@ -1,8 +1,6 @@
 //
 //  SourceNewsCardInfoView.swift
-//  Feather
-//
-//  Created by samara on 8.06.2025.
+//  SSign — 公告全文（標題／日期／內容／開啟連結，左對齊 16pt）
 //
 
 import SwiftUI
@@ -13,81 +11,67 @@ import NimbleViews
 // MARK: - View
 struct SourceNewsCardInfoView: View {
 	var new: ASRepository.News
-	
+
 	// MARK: Body
 	var body: some View {
 		NavigationStack {
 			ScrollView {
-				VStack(alignment: .leading, spacing: 20) {
-					ZStack(alignment: .bottomLeading) {
-						let placeholderView = {
-							Color.gray.opacity(0.2)
-						}()
-						
-						if let iconURL = new.imageURL {
-							LazyImage(url: iconURL) { state in
-								if let image = state.image {
-									Color.clear.overlay(
-										image
-											.resizable()
-											.aspectRatio(contentMode: .fill)
-									)
-								} else {
-									placeholderView
-								}
+				VStack(alignment: .leading, spacing: 16) {
+					if let imageURL = new.imageURL {
+						LazyImage(url: imageURL) { state in
+							if let image = state.image {
+								image
+									.resizable()
+									.aspectRatio(contentMode: .fill)
+									.frame(maxWidth: .infinity)
+									.frame(height: 180)
+									.clipped()
+									.clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 							}
-						} else {
-							placeholderView
 						}
 					}
-					.frame(height: 220)
-					.frame(maxWidth: .infinity)
-					.background(new.tintColor ?? Color.secondary)
-					.clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-					.overlay(
-						RoundedRectangle(cornerRadius: 12, style: .continuous)
-							.strokeBorder(Color.gray.opacity(0.2), lineWidth: 1)
-					)
-					
-					VStack(alignment: .leading, spacing: 12) {
+
+					VStack(alignment: .leading, spacing: 8) {
 						Text(new.title)
-							.font(.title.bold())
-							.foregroundStyle(.tint)
+							.font(.system(size: 22, weight: .bold))
+							.foregroundStyle(.primary)
 							.multilineTextAlignment(.leading)
-						
-						if !new.caption.isEmpty {
-							Text(new.caption)
-								.font(.body)
-								.foregroundStyle(.secondary)
-								.multilineTextAlignment(.leading)
-						}
-						
-						if let url = new.url {
-							Button {
-								UIApplication.shared.open(url)
-							} label: {
-								NBSheetButton(title: .localized("Open"), systemImage: "arrow.up.right")
-							}
-							.buttonStyle(.plain)
-						}
-						
+							.fixedSize(horizontal: false, vertical: true)
+
 						if let date = new.date?.date {
 							Text(date.formatted(date: .abbreviated, time: .omitted))
-								.font(.footnote)
+								.font(.system(size: 13))
 								.foregroundStyle(.secondary)
 						}
+
+						if !new.caption.isEmpty {
+							Text(new.caption)
+								.font(.system(size: 15))
+								.foregroundStyle(.secondary)
+								.multilineTextAlignment(.leading)
+								.fixedSize(horizontal: false, vertical: true)
+						}
+					}
+					.frame(maxWidth: .infinity, alignment: .leading)
+
+					if let url = new.url {
+						Button {
+							UIApplication.shared.open(url)
+						} label: {
+							Label("開啟連結", systemImage: "arrow.up.right")
+								.font(.system(size: 16, weight: .semibold))
+								.foregroundStyle(.white)
+								.frame(maxWidth: .infinity, minHeight: 50)
+								.background(SSignTheme.accentGradient, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+						}
+						.buttonStyle(.plain)
 					}
 				}
-				.frame(
-					minWidth: 0,
-					maxWidth: .infinity,
-					minHeight: 0,
-					maxHeight: .infinity,
-					alignment: .topLeading
-				)
-				.padding()
+				.frame(maxWidth: .infinity, alignment: .leading)
+				.padding(16)
 			}
-			.background(Color(uiColor: .systemBackground))
+			.navigationTitle("公告")
+			.navigationBarTitleDisplayMode(.inline)
 			.toolbar {
 				NBToolbarButton(role: .close)
 			}

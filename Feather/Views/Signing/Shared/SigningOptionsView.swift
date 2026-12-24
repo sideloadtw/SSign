@@ -4,6 +4,9 @@
 //
 //  Created by samara on 15.04.2025.
 //
+//  SSign v1.4 組D：簽名選項分區（基本／注入／應用功能／移除／權限／實驗），
+//  未勾選的「僅修改設定」「安裝後行為」不在此出現。
+//
 
 import SwiftUI
 import NimbleViews
@@ -16,7 +19,7 @@ struct SigningOptionsView: View {
 	// MARK: Body
 	var body: some View {
 		if (temporaryOptions == nil) {
-			NBSection(.localized("Protection")) {
+			NBSection("簽名保護", systemName: "shield") {
 				_toggle(
 					.localized("PPQ Protection"),
 					systemImage: "shield",
@@ -25,10 +28,13 @@ struct SigningOptionsView: View {
 				)
 			} footer: {
 				Text(.localized("Enabling any protection will append a random string to the bundleidentifiers of the apps you sign, this is to ensure your Apple ID does not get flagged by Apple. However, when using a signing service you can ignore this."))
+					.multilineTextAlignment(.leading)
+					.frame(maxWidth: .infinity, alignment: .leading)
+					.fixedSize(horizontal: false, vertical: true)
 			}
 		}
 		
-		NBSection(.localized("General")) {
+		NBSection("基本設定", systemName: "gearshape") {
 			Self.picker(
 				.localized("Appearance"),
 				systemImage: "paintpalette",
@@ -44,18 +50,10 @@ struct SigningOptionsView: View {
 			)
 		}
 		
-		Section {
-			Self.picker(
-				.localized("Signing Type"),
-				systemImage: "signature",
-				selection: $options.signingOption,
-				values: Options.SigningOption.allCases
-			)
-		}
 		
 		if (temporaryOptions == nil) {
 			// SSign: 注入方式固定為預設正確行為，不提供路徑／資料夾選擇
-			NBSection("注入") {
+			NBSection("注入", systemName: "syringe") {
 				_toggle(
 					"同時注入擴充功能",
 					systemImage: "syringe",
@@ -64,10 +62,13 @@ struct SigningOptionsView: View {
 				)
 			} footer: {
 				Text("預設注入行為（固定）：.deb 只萃取 tweak dylib 與 .bundle，dylib 直接注入主程式；zxPluginsInject 僅用於 Instagram／RyukGram 或自備該檔案時。注入後自動設權限 755 並做完整性檢查，結果顯示在簽名日誌。")
+					.multilineTextAlignment(.leading)
+					.frame(maxWidth: .infinity, alignment: .leading)
+					.fixedSize(horizontal: false, vertical: true)
 			}
 		}
 		
-		NBSection(.localized("App Features")) {
+		NBSection("應用功能", systemName: "app.badge") {
 			_toggle(
 				.localized("File Sharing"),
 				systemImage: "folder.badge.person.crop",
@@ -104,7 +105,7 @@ struct SigningOptionsView: View {
 			)
 		}
 		
-		NBSection(.localized("Removal")) {
+		NBSection("移除項目", systemName: "trash.slash") {
 			_toggle(
 				.localized("Remove URL Scheme"),
 				systemImage: "ellipsis.curlybraces",
@@ -120,48 +121,41 @@ struct SigningOptionsView: View {
 			)
 		} footer: {
 			Text(.localized("Removing the provisioning file will exclude the mobileprovision file from being embedded inside of the application when signing, to help prevent any detection."))
+				.multilineTextAlignment(.leading)
+				.frame(maxWidth: .infinity, alignment: .leading)
+				.fixedSize(horizontal: false, vertical: true)
 		}
 		
-		Section {
+		NBSection("在地化", systemName: "character.bubble") {
 			_toggle(
-				.localized("Force Localize"),
+				"強制在地化標題",
 				systemImage: "character.bubble",
 				isOn: $options.changeLanguageFilesForCustomDisplayName,
 				temporaryValue: temporaryOptions?.changeLanguageFilesForCustomDisplayName
 			)
 		} footer: {
 			Text(.localized("By default, localized titles for the app won't be changed, however this option overrides it."))
+				.multilineTextAlignment(.leading)
+				.frame(maxWidth: .infinity, alignment: .leading)
+				.fixedSize(horizontal: false, vertical: true)
 		}
 		
-		NBSection(.localized("Post Signing")) {
-			_toggle(
-				.localized("Install After Signing"),
-				systemImage: "arrow.down.circle",
-				isOn: $options.post_installAppAfterSigned,
-				temporaryValue: temporaryOptions?.post_installAppAfterSigned
-			)
-			_toggle(
-				.localized("Delete After Signing"),
-				systemImage: "trash",
-				isOn: $options.post_deleteAppAfterSigned,
-				temporaryValue: temporaryOptions?.post_deleteAppAfterSigned
-			)
-		} footer: {
-			Text(.localized("This will delete your imported application after signing, to save on using unneeded space."))
-		}
 		
-		Section {
+		NBSection("權限（Entitlements）", systemName: "doc.plaintext") {
 			_toggle(
-				.localized("Merge Entitlements"),
+				"合併權限能力",
 				systemImage: "doc.plaintext",
 				isOn: $options.mergeEntitlements,
 				temporaryValue: temporaryOptions?.mergeEntitlements
 			).disabled(options.appEntitlementsFile != nil)
 		} footer: {
 			Text(.localized("This option merges entitlements with the embedded entitlements from the app you're signing."))
+				.multilineTextAlignment(.leading)
+				.frame(maxWidth: .infinity, alignment: .leading)
+				.fixedSize(horizontal: false, vertical: true)
 		}
 		
-		NBSection(.localized("Experiments")) {			
+		NBSection("實驗功能", systemName: "flask") {			
 			_toggle(
 				.localized("Replace Substrate with ElleKit"),
 				systemImage: "pencil",
@@ -184,6 +178,9 @@ struct SigningOptionsView: View {
 			).disabled(options.experiment_disableLiquidGlass)
 		} footer: {
 			Text(.localized("This option force converts apps to try to use the new liquid glass redesign iOS 26 introduced, this may not work for all applications due to differing frameworks."))
+				.multilineTextAlignment(.leading)
+				.frame(maxWidth: .infinity, alignment: .leading)
+				.fixedSize(horizontal: false, vertical: true)
 		}
 	}
 	

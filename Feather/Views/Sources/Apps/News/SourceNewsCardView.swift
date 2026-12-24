@@ -1,8 +1,6 @@
 //
 //  SourceNewsCardView.swift
-//  Feather
-//
-//  Created by samara on 3.05.2025.
+//  SSign — 公告列（喇叭圖示＋標題＋摘要＋日期，暗色簡潔）
 //
 
 import SwiftUI
@@ -13,59 +11,55 @@ import NimbleViews
 // MARK: - View
 struct SourceNewsCardView: View {
 	var new: ASRepository.News
-	
+
 	// MARK: Body
 	var body: some View {
-		ZStack(alignment: .bottomLeading) {
-			let placeholderView = {
-				Color.gray.opacity(0.2)
-			}()
-			
-			if let iconURL = new.imageURL {
-				LazyImage(url: iconURL) { state in
-					if let image = state.image {
-						image
-							.resizable()
-							.aspectRatio(contentMode: .fill)
-							.frame(width: 250, height: 150)
-							.clipped()
-					} else {
-						placeholderView
-					}
-				}
-			} else {
-				placeholderView
+		HStack(spacing: 12) {
+			ZStack {
+				RoundedRectangle(cornerRadius: 10, style: .continuous)
+					.fill(SSignTheme.accent.opacity(0.18))
+				Image(systemName: "megaphone.fill")
+					.font(.system(size: 16))
+					.foregroundStyle(SSignTheme.accent)
 			}
-			
-			LinearGradient(
-				gradient: Gradient(colors: [.black.opacity(0.8), .clear]),
-				startPoint: .bottom,
-				endPoint: .top
-			)
-			.frame(height: 70)
-			.frame(maxWidth: .infinity, alignment: .bottom)
-			.overlay(
-				NBVariableBlurView()
-					.rotationEffect(.degrees(180))
-					.frame(height: 50)
-					.frame(maxHeight: .infinity, alignment: .bottom)
-			)
-			.clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-			
-			Text(new.title)
-				.font(.headline)
-				.foregroundColor(.white)
-				.lineLimit(2)
-				.multilineTextAlignment(.leading)
-				.padding()
+			.frame(width: 40, height: 40)
+
+			VStack(alignment: .leading, spacing: 2) {
+				Text(new.title)
+					.font(.system(size: 15, weight: .semibold))
+					.foregroundStyle(.primary)
+					.multilineTextAlignment(.leading)
+					.lineLimit(1)
+				Text(_subtitle)
+					.font(.system(size: 13))
+					.foregroundStyle(.secondary)
+					.multilineTextAlignment(.leading)
+					.lineLimit(1)
+			}
+			.frame(maxWidth: .infinity, alignment: .leading)
+
+			Image(systemName: "chevron.right")
+				.font(.system(size: 12, weight: .semibold))
+				.foregroundStyle(.tertiary)
 		}
-		.frame(width: 250, height: 150)
-		.background(new.tintColor ?? Color.secondary)
-		.clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-		.overlay(
+		.padding(.horizontal, 12)
+		.frame(height: SourceNewsView.rowHeight)
+		.background(SSignTheme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+		.overlay {
 			RoundedRectangle(cornerRadius: 12, style: .continuous)
-				.strokeBorder(Color.gray.opacity(0.2), lineWidth: 1)
-		)
+				.strokeBorder(SSignTheme.border, lineWidth: 1)
+		}
+		.contentShape(Rectangle())
+	}
+
+	private var _subtitle: String {
+		var parts: [String] = []
+		if !new.caption.isEmpty {
+			parts.append(new.caption)
+		}
+		if let date = new.date?.date {
+			parts.append(date.formatted(date: .abbreviated, time: .omitted))
+		}
+		return parts.isEmpty ? "軟體源公告" : parts.joined(separator: " · ")
 	}
 }
-

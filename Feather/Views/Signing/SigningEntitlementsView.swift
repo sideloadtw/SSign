@@ -26,11 +26,22 @@ struct SigningEntitlementsView: View {
 
 	// MARK: Body
 	var body: some View {
-		NBList(.localized("Entitlements")) {
+		NBList("權限（Entitlements）") {
 			_customFileSection()
 
+			if app != nil, !_isLoaded {
+				NBSection("目前權限", systemName: "doc.plaintext") {
+					HStack(spacing: 12) {
+						ProgressView()
+							.frame(width: 28, alignment: .center)
+						Text("讀取目前權限中…")
+							.foregroundStyle(.secondary)
+					}
+				}
+			}
+
 			if app != nil, _isLoaded, _currentSources.isEmpty {
-				NBSection("目前 Entitlements") {
+				NBSection("目前權限", systemName: "doc.plaintext") {
 					Text("讀不到目前的 entitlements：執行檔沒有內嵌內容，App 內也沒有 embedded.mobileprovision（App Store 版 App 通常如此）。")
 						.font(.footnote)
 						.foregroundStyle(.secondary)
@@ -67,30 +78,50 @@ struct SigningEntitlementsView: View {
 	// MARK: 自訂檔案區（原有行為：選檔 / 移除）
 	@ViewBuilder
 	private func _customFileSection() -> some View {
-		NBSection("自訂 Entitlements 檔案") {
+		NBSection("自訂權限檔案", systemName: "doc.badge.plus") {
 			if let ent = bindingValue {
-				Text(ent.lastPathComponent)
-					.lineLimit(nil)
-					.fixedSize(horizontal: false, vertical: true)
-					.swipeActions {
-						Button("移除", role: .destructive) {
-							_removeCustomFile(ent)
-						}
+				HStack(spacing: 12) {
+					Image(systemName: "doc.plaintext.fill")
+						.foregroundStyle(.tint)
+						.frame(width: 28, alignment: .center)
+					VStack(alignment: .leading, spacing: 2) {
+						Text(ent.lastPathComponent)
+							.fixedSize(horizontal: false, vertical: true)
+						Text("簽名時以此檔案的權限為準")
+							.font(.footnote)
+							.foregroundStyle(.secondary)
 					}
-				Button("移除自訂檔案", role: .destructive) {
-					_removeCustomFile(ent)
+					.frame(maxWidth: .infinity, alignment: .leading)
+					Button(role: .destructive) {
+						_removeCustomFile(ent)
+					} label: {
+						Image(systemName: "trash")
+							.frame(width: 28, height: 36, alignment: .center)
+							.contentShape(Rectangle())
+					}
+					.buttonStyle(.borderless)
+					.accessibilityLabel("移除自訂權限檔案")
 				}
-				.frame(minHeight: 44)
+				.swipeActions {
+					Button("移除", role: .destructive) {
+						_removeCustomFile(ent)
+					}
+				}
 			} else {
 				Button {
 					_isAddingPresenting = true
 				} label: {
-					Label("選擇 Entitlements 檔案", systemImage: "doc.badge.plus")
+					Label("選擇權限檔案（plist）", systemImage: "doc.badge.plus")
+						.frame(maxWidth: .infinity, alignment: .center)
 				}
-				.frame(minHeight: 44)
+				.buttonStyle(.bordered)
+				.controlSize(.large)
 			}
 		} footer: {
 			Text("未選擇時，簽名使用描述檔的 entitlements（或依「合併 Entitlements」設定）。選擇自訂檔案後將以該檔案內容為準，下方會顯示其內容供確認。")
+				.multilineTextAlignment(.leading)
+				.frame(maxWidth: .infinity, alignment: .leading)
+				.fixedSize(horizontal: false, vertical: true)
 		}
 	}
 

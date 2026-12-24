@@ -2,7 +2,9 @@
 //  InstallationView.swift
 //  SSign
 //
-//  Created by samara on 3.06.2025.
+//  SSign v1.4：LCSign 式安裝節點選擇（取代 Feather 的安裝類型／伺服器類型／
+//  localhost／SSL 證書／IDevice 那套設定）。進頁面自動量測延遲，
+//  可手動選節點或開「自動選擇最快」。
 //
 
 import SwiftUI
@@ -10,48 +12,142 @@ import NimbleViews
 
 // MARK: - View
 struct InstallationView: View {
-	@AppStorage("Feather.installationMethod") private var _installationMethod: Int = 0
-	@State private var _showMethodChangedAlert = false
+	@AppStorage(InstallNodeSettings.selectedNodeKey) private var _selectedNodeRaw: String = InstallNode.local.rawValue
+	@AppStorage(InstallNodeSettings.autoSelectKey) private var _autoSelect: Bool = true
+	@AppStorage(InstallNodeSettings.tokenKey) private var _token: String = ""
 
-	private let _installationMethods: [String] = [
-		.localized("Server"),
-		.localized("idevice")
-	]
-	
+	/// 各節點延遲（ms）；nil = 量測中或不可用，以 _measuring 區分
+	@State private var _latencies: [InstallNode: Int] = [:]
+	@State private var _unavailable: Set<InstallNode> = []
+	@State private var _measuring = false
+	/// 自動模式量測後實際會用的節點（打勾顯示用）
+	@State private var _resolvedNode: InstallNode?
+
+	private var _selectedNode: InstallNode {
+		InstallNode(rawValue: _selectedNodeRaw) ?? .local
+	}
+
+	/// 目前生效的節點：自動模式看量測結果，手動看選擇
+	private var _effectiveNode: InstallNode {
+		_autoSelect ? (_resolvedNode ?? _selectedNode) : _selectedNode
+	}
+
 	// MARK: Body
 	var body: some View {
-		NBList(.localized("Installation")) {
+		NBList("安裝節點") {
 			Section {
-				Picker(.localized("Installation Type"), systemImage: "arrow.down.app", selection: $_installationMethod) {
-					ForEach(_installationMethods.indices, id: \.description) { index in
-						Text(_installationMethods[index]).tag(index)
-					}
+				ForEach(InstallNode.allCases) { node in
+					_nodeRow(node)
 				}
+			} header: {
+				Text("節點")
 			} footer: {
-				Text(.localized("Server (Recommended):\nUses a locally hosted server and itms-services:// to install applications.\n\nIDevice (advanced):\nUses a VPN and a pairing file. Writes to AFC and manually calls installd, while monitoring install progress by using a callback\nAdvantage: It is very reliable, does not need SSL certificates or a externally hosted server. Rather, works similarly to a computer."))
+				Text("本機安裝：用裝置內建伺服器安裝，安裝期間請勿關閉 SSign。新加坡節點：把已簽名 IPA 上傳到 sideloadtw.duckdns.org 再用 itms-services 安裝，不需保持 App 開啟。")
 			}
-			
-			if _installationMethod == 0 {
-				ServerView()
-			} else if _installationMethod == 1 {
-				TunnelView()
-			}
-		}
-		.onChange(of: _installationMethod) { newValue in
-			guard newValue == 1 else { return }
-			_showMethodChangedAlert = true
-		}
-		.alert(.localized("Advanced Installation Method"), isPresented: $_showMethodChangedAlert) {
-			Button(.localized("Switch Back"), role: .destructive) {
-				_installationMethod = 0
-			}
-			Button(.localized("OK"), role: .cancel) {}
-		} message: {
-			Text(.localized("idevice warning"))
-		}
 
+			Section {
+				Toggle("自動選擇最快", systemImage: "bolt.fill", isOn: $_autoSelect)
+				Button {
+					Task { await _measureAll() }
+				} label: {
+					Label("重新量測延遲", systemImage: "arrow.clockwise")
+				}
+				.disabled(_measuring)
+			} footer: {
+				Text("自動選擇最快：安裝時先檢查新加坡節點，連得上就用它，連不上自動退回本機安裝。點選上方任一節點會改為手動選擇。")
+			}
 
-		.animation(.default, value: _installationMethod)
+			Section {
+				SecureField("節點 Token", text: $_token)
+					.textInputAutocapitalization(.never)
+					.autocorrectionDisabled()
+			} header: {
+				Text("新加坡節點")
+			} footer: {
+				Text("上傳 IPA 到新加坡節點時的身分驗證（X-SSign-Token），使用新加坡節點必填；本機安裝不需要。")
+			}
+		}
+		.task {
+			// 舊版只存 modeKey 的使用者：把推導出的節點寫回新鍵，顯示才一致
+			if UserDefaults.standard.string(forKey: InstallNodeSettings.selectedNodeKey) == nil {
+				_selectedNodeRaw = InstallNodeSettings.selectedNode.rawValue
+			}
+			await _measureAll()
+		}
+		.onChange(of: _autoSelect) { auto in
+			InstallNodeSettings.autoSelect = auto
+			if auto {
+				Task { await _measureAll() }
+			}
+		}
+	}
+
+	@ViewBuilder
+	private func _nodeRow(_ node: InstallNode) -> some View {
+		Button {
+			_autoSelect = false
+			InstallNodeSettings.autoSelect = false
+			_selectedNodeRaw = node.rawValue
+			InstallNodeSettings.selectedNode = node
+		} label: {
+			HStack(spacing: 12) {
+				Image(systemName: node == .local ? "iphone" : "server.rack")
+					.foregroundStyle(.secondary)
+					.frame(width: 24)
+				VStack(alignment: .leading, spacing: 2) {
+					Text(node.displayName)
+						.foregroundStyle(.primary)
+					Text(node.subtitle)
+						.font(.footnote)
+						.foregroundStyle(.secondary)
+				}
+				Spacer()
+				_latencyLabel(node)
+				if _effectiveNode == node {
+					Image(systemName: "checkmark")
+						.font(.body.bold())
+						.foregroundStyle(Color.accentColor)
+				}
+			}
+			.contentShape(Rectangle())
+		}
+		.buttonStyle(.plain)
+	}
+
+	@ViewBuilder
+	private func _latencyLabel(_ node: InstallNode) -> some View {
+		if node == .local {
+			Text("本機")
+				.font(.footnote)
+				.foregroundStyle(.secondary)
+		} else if let latency = _latencies[node] {
+			Text("\(latency) ms")
+				.font(.footnote.monospacedDigit())
+				.foregroundStyle(.green)
+		} else if _unavailable.contains(node) {
+			Text("無法連線")
+				.font(.footnote)
+				.foregroundStyle(.red)
+		} else {
+			ProgressView()
+				.controlSize(.small)
+		}
+	}
+
+	/// 量測全部節點延遲並更新自動模式的生效節點
+	private func _measureAll() async {
+		guard !_measuring else { return }
+		_measuring = true
+		defer { _measuring = false }
+
+		_latencies[.local] = await InstallNodeManager.measureLatency(.local)
+		if let latency = await InstallNodeManager.measureLatency(.singapore) {
+			_latencies[.singapore] = latency
+			_unavailable.remove(.singapore)
+		} else {
+			_latencies[.singapore] = nil
+			_unavailable.insert(.singapore)
+		}
+		_resolvedNode = await InstallNodeManager.resolveInstallNode()
 	}
 }
-

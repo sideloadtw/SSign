@@ -41,7 +41,8 @@ struct AppearanceView: View {
 	// MARK: Body
 	var body: some View {
 		NBList(.localized("Appearance")) {
-			Section {
+			// SSign v1.4：外觀模式 → 強調色 → 程式庫 → 軟體源（LCSign 主題包未勾選，不做）
+			NBSection("外觀模式") {
 				Picker(.localized("Appearance"), selection: $_userIntefacerStyle) {
 					ForEach(UIUserInterfaceStyle.allCases.sorted(by: { $0.rawValue < $1.rawValue }), id: \.rawValue) { style in
 						Text(style.label).tag(style.rawValue)
@@ -50,7 +51,7 @@ struct AppearanceView: View {
 				.pickerStyle(.segmented)
 			}
 			
-			NBSection(.localized("Theme")) {
+			NBSection("強調色") {
 				AppearanceTintColorView()
 					.listRowInsets(EdgeInsets())
 					.listRowBackground(EmptyView())
@@ -58,14 +59,14 @@ struct AppearanceView: View {
 			
 			Section {
 				ColorPicker(
-					.localized("Custom Theme Color"),
+					"自訂強調色",
 					selection: _tintColorBinding,
 					supportsOpacity: false
 				)
 			}
 			
 			if #available(iOS 18.0, *) {
-				NBSection(.localized("Library")) {
+				NBSection("程式庫圖示") {
 					Toggle(.localized("Dynamic Icons"), isOn: $_shouldChangeIconsBasedOffStyle)
 					if #available(iOS 18.2, *) {
 						Toggle(.localized("Tinted Icons"), isOn: $_shouldTintIcons)
@@ -73,8 +74,8 @@ struct AppearanceView: View {
 				}
 			}
 			
-			NBSection(.localized("Sources")) {
-				Picker(.localized("Store Cell Appearance"), selection: $_storeCellAppearance) {
+			NBSection("軟體源列表") {
+				Picker("列表樣式", selection: $_storeCellAppearance) {
 					ForEach(0..<_storeCellAppearanceMethods.count, id: \.self) { index in
 						let method = _storeCellAppearanceMethods[index]
 						NBTitleWithSubtitleView(

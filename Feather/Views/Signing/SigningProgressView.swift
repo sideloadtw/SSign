@@ -1,6 +1,10 @@
 //
 //  SigningProgressView.swift
-//  SSign — LCSign 式簽名進度：即時日誌＋完成後安裝/分享
+//  SSign — LCSign 式簽名進度：即時日誌＋完成後直接節點安裝/分享
+//
+//  SSign v1.4：按「安裝」直接走選定節點（本機／新加坡，自動選最快）
+//  上傳並開啟 itms-services，不再跳 InstallPreview「就緒」卡片；
+//  失敗顯示繁中原因並可換另一個節點重試。
 //
 
 import SwiftUI
@@ -13,12 +17,23 @@ struct SigningLogEntry: Identifiable {
 
 struct SigningProgressView: View {
 	var appName: String
+	/// 簽名後的 Bundle ID，用來從已簽名清單找出剛簽好的 App
+	var expectedBundleId: String?
 	@Binding var entries: [SigningLogEntry]
 	@Binding var isFinished: Bool
 	@Binding var errorMessage: String?
-	var onInstall: () -> Void
 	var onShare: () -> Void
 	var onClose: () -> Void
+
+	// 剛簽好的 App（與 LibraryView 以最新已簽名 App 開安裝頁同一假設，
+	// 再以 Bundle ID 對齊避免抓錯）
+	@FetchRequest(
+		entity: Signed.entity(),
+		sortDescriptors: [NSSortDescriptor(keyPath: \Signed.date, ascending: false)],
+		animation: .snappy
+	) private var _signedApps: FetchedResults<Signed>
+
+	@StateObject private var _installer = NodeInstallController()
 
 	private static let _timeFormatter: DateFormatter = {
 		let f = DateFormatter()
@@ -33,13 +48,14 @@ struct SigningProgressView: View {
 				_header
 				_logList
 				if isFinished {
+					_installStatus
 					_actionButtons
 				}
 			}
 			.padding(20)
 		}
 		.preferredColorScheme(.dark)
-		.interactiveDismissDisabled(!isFinished)
+		.interactiveDismissDisabled(!isFinished || _installer.phase.isBusy)
 	}
 
 	private var _header: some View {
@@ -115,6 +131,52 @@ struct SigningProgressView: View {
 		}
 	}
 
+	/// 安裝狀態列：上傳中／開啟安裝／已開啟／失敗原因
+	@ViewBuilder
+	private var _installStatus: some View {
+		switch _installer.phase {
+		case .idle:
+			EmptyView()
+		case .packaging, .uploading, .opening:
+			HStack(spacing: 10) {
+				ProgressView()
+					.tint(SSignTheme.accent)
+				Text(_installer.statusText)
+					.font(.subheadline)
+					.foregroundStyle(SSignTheme.text)
+				Spacer()
+			}
+			.padding(14)
+			.background(SSignTheme.card, in: RoundedRectangle(cornerRadius: 14))
+			.overlay {
+				RoundedRectangle(cornerRadius: 14)
+					.strokeBorder(SSignTheme.border, lineWidth: 1)
+			}
+		case .opened:
+			Label(_installer.statusText, systemImage: "checkmark.circle.fill")
+				.font(.subheadline)
+				.foregroundStyle(.green)
+				.frame(maxWidth: .infinity, alignment: .leading)
+				.padding(14)
+				.background(SSignTheme.card, in: RoundedRectangle(cornerRadius: 14))
+				.overlay {
+					RoundedRectangle(cornerRadius: 14)
+						.strokeBorder(SSignTheme.border, lineWidth: 1)
+				}
+		case .failed(let message, _):
+			Label(message, systemImage: "exclamationmark.triangle.fill")
+				.font(.subheadline)
+				.foregroundStyle(.red)
+				.frame(maxWidth: .infinity, alignment: .leading)
+				.padding(14)
+				.background(SSignTheme.card, in: RoundedRectangle(cornerRadius: 14))
+				.overlay {
+					RoundedRectangle(cornerRadius: 14)
+						.strokeBorder(SSignTheme.border, lineWidth: 1)
+				}
+		}
+	}
+
 	private var _actionButtons: some View {
 		HStack(spacing: 12) {
 			Button(action: onClose) {
@@ -127,6 +189,8 @@ struct SigningProgressView: View {
 					.overlay { Capsule().strokeBorder(SSignTheme.border, lineWidth: 1) }
 			}
 			.buttonStyle(.plain)
+			.disabled(_installer.phase.isBusy)
+			.opacity(_installer.phase.isBusy ? 0.5 : 1)
 
 			if errorMessage == nil {
 				Button(action: onShare) {
@@ -139,18 +203,82 @@ struct SigningProgressView: View {
 						.overlay { Capsule().strokeBorder(SSignTheme.border, lineWidth: 1) }
 				}
 				.buttonStyle(.plain)
+				.disabled(_installer.phase.isBusy)
+				.opacity(_installer.phase.isBusy ? 0.5 : 1)
 
-				Button(action: onInstall) {
-					Label("安裝", systemImage: "square.and.arrow.down")
-						.font(.headline)
-						.frame(maxWidth: .infinity)
-						.padding(.vertical, 14)
-						.foregroundStyle(.white)
-						.background(SSignTheme.accentGradient, in: Capsule())
-						.shadow(color: SSignTheme.accent.opacity(0.5), radius: 14, y: 5)
-				}
-				.buttonStyle(.plain)
+				_installButton
 			}
 		}
+	}
+
+	/// 安裝按鈕依狀態變形：安裝 → 安裝中… → 換節點重試／已開啟安裝
+	@ViewBuilder
+	private var _installButton: some View {
+		switch _installer.phase {
+		case .failed(_, let node):
+			Button {
+				_log("換\(node.other.displayName)重試安裝")
+				Task { await _installer.retryWithOtherNode() }
+			} label: {
+				Label("換\(node.other.displayName)重試", systemImage: "arrow.triangle.2.circlepath")
+					.font(.headline)
+					.frame(maxWidth: .infinity)
+					.padding(.vertical, 14)
+					.foregroundStyle(.white)
+					.background(SSignTheme.accentGradient, in: Capsule())
+					.shadow(color: SSignTheme.accent.opacity(0.5), radius: 14, y: 5)
+			}
+			.buttonStyle(.plain)
+		case .opened:
+			Button {
+				Task { await _installer.install() }
+			} label: {
+				Label("再次安裝", systemImage: "square.and.arrow.down")
+					.font(.headline)
+					.frame(maxWidth: .infinity)
+					.padding(.vertical, 14)
+					.foregroundStyle(SSignTheme.text)
+					.background(SSignTheme.card, in: Capsule())
+					.overlay { Capsule().strokeBorder(SSignTheme.border, lineWidth: 1) }
+			}
+			.buttonStyle(.plain)
+		case .packaging, .uploading, .opening:
+			Label("安裝中…", systemImage: "square.and.arrow.down")
+				.font(.headline)
+				.frame(maxWidth: .infinity)
+				.padding(.vertical, 14)
+				.foregroundStyle(.white.opacity(0.7))
+				.background(SSignTheme.accentGradient, in: Capsule())
+				.opacity(0.6)
+		case .idle:
+			Button(action: _startInstall) {
+				Label("安裝", systemImage: "square.and.arrow.down")
+					.font(.headline)
+					.frame(maxWidth: .infinity)
+					.padding(.vertical, 14)
+					.foregroundStyle(.white)
+					.background(SSignTheme.accentGradient, in: Capsule())
+					.shadow(color: SSignTheme.accent.opacity(0.5), radius: 14, y: 5)
+			}
+			.buttonStyle(.plain)
+		}
+	}
+
+	private func _startInstall() {
+		// 找出剛簽好的 App：先以 Bundle ID 對齊最新一筆，找不到退回最新一筆
+		let signedApp = _signedApps.first { $0.identifier == expectedBundleId }
+			?? _signedApps.first
+		guard let signedApp else {
+			_log("找不到已簽名的 App，無法安裝")
+			return
+		}
+		_installer.app = signedApp
+		_log("開始安裝：\(appName)")
+		AppLog.write("觸發安裝：\(appName)", category: "安裝")
+		Task { await _installer.install() }
+	}
+
+	private func _log(_ message: String) {
+		entries.append(SigningLogEntry(time: Date(), message: message))
 	}
 }

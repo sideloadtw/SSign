@@ -30,18 +30,18 @@ struct ScreenshotPreviewView: View {
 						if #available(iOS 26.0, *) {
 							Button(role: .close) { dismiss() }
 						} else {
-							Button(.localized("Close"), role: .cancel) { dismiss() }
+							Button("關閉", role: .cancel) { dismiss() }
 						}
 					}
 					ToolbarItem(placement: .topBarTrailing) {
 						if #available(iOS 26.0, *) {
 							Text(verbatim: "\(currentIndex + 1) / \(screenshotURLs.count)")
-								.font(.subheadline)
+								.font(.system(size: 13, weight: .semibold))
 								.padding(.horizontal, 12)
 								.padding(.vertical, 6)
 						} else {
 							Text(verbatim: "\(currentIndex + 1) / \(screenshotURLs.count)")
-								.font(.subheadline)
+								.font(.system(size: 13, weight: .semibold))
 								.padding(.horizontal, 12)
 								.padding(.vertical, 6)
 								.background(
@@ -65,9 +65,9 @@ extension ScreenshotPreviewView {
 						image
 							.resizable()
 							.aspectRatio(contentMode: .fit)
-							.clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
+							.clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
 							.overlay {
-								RoundedRectangle(cornerRadius: 32, style: .continuous)
+								RoundedRectangle(cornerRadius: 16, style: .continuous)
 									.strokeBorder(.gray.opacity(0.3), lineWidth: 1)
 							}
 					}

@@ -29,6 +29,7 @@ struct AppLogView: View {
 						.font(.headline)
 						.foregroundStyle(SSignTheme.text)
 					Text("簽名、安裝等操作會記錄在這裡")
+					.multilineTextAlignment(.center)
 						.font(.subheadline)
 						.foregroundStyle(SSignTheme.secondaryText)
 				}
@@ -41,7 +42,7 @@ struct AppLogView: View {
 							.foregroundStyle(SSignTheme.text)
 							.textSelection(.enabled)
 							.frame(maxWidth: .infinity, alignment: .leading)
-							.padding(14)
+							.padding(16)
 							.id("AppLogBottom")
 					}
 					.background(SSignTheme.card, in: RoundedRectangle(cornerRadius: 18))

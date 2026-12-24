@@ -20,11 +20,15 @@ struct CertificatesInfoEntitlementCellView: View {
 		} else if let array = value as? [Any] {
 			_makeDisclosureGroup(items: array.enumerated().map { ("\($0)", $1) })
 		} else {
-			HStack {
+			HStack(alignment: .top, spacing: 12) {
 				Text(key)
-				Spacer()
+					.multilineTextAlignment(.leading)
+					.fixedSize(horizontal: false, vertical: true)
+				Spacer(minLength: 0)
 				Text(_formatted(value))
 					.foregroundStyle(.secondary)
+					.multilineTextAlignment(.trailing)
+					.fixedSize(horizontal: false, vertical: true)
 					.copyableText(_formatted(value))
 			}
 		}
@@ -37,6 +41,9 @@ struct CertificatesInfoEntitlementCellView: View {
 			}
 		} label: {
 			Text(key)
+				.multilineTextAlignment(.leading)
+				.frame(maxWidth: .infinity, alignment: .leading)
+				.fixedSize(horizontal: false, vertical: true)
 		}
 	}
 	

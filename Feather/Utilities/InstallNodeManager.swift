@@ -2,7 +2,9 @@
 //  InstallNodeManager.swift
 //  Feather
 //
-//  SSign v1.2：安裝節點（伺服器節點）安裝。
+//  SSign v1.4：LCSign 式安裝節點（本機／新加坡）選擇與安裝。
+//  GET {node}/health 為健康檢查兼延遲量測；自動模式新加坡通就用新加坡、
+//  失敗退本機（resolveInstallNode）。
 //
 //  節點端規格（新加坡 VM 已架好並實測）：
 //    POST {node}/upload
@@ -25,17 +27,72 @@
 
 import Foundation
 
+// MARK: - 節點模型
+/// SSign v1.4：LCSign 式節點選擇，目前兩個節點。
+enum InstallNode: String, CaseIterable, Identifiable {
+	case local
+	case singapore
+
+	var id: String { rawValue }
+
+	var displayName: String {
+		switch self {
+		case .local: return "本機安裝"
+		case .singapore: return "新加坡節點"
+		}
+	}
+
+	var subtitle: String {
+		switch self {
+		case .local: return "裝置內建伺服器"
+		case .singapore: return "sideloadtw.duckdns.org"
+		}
+	}
+
+	/// 失敗時換另一個節點重試用
+	var other: InstallNode {
+		self == .local ? .singapore : .local
+	}
+}
+
 // MARK: - 設定鍵
 enum InstallNodeSettings {
-	static let modeKey = "SSign.installNodeMode"   // 0 = 本機安裝，1 = 伺服器節點
+	static let modeKey = "SSign.installNodeMode"   // 舊版：0 = 本機安裝，1 = 伺服器節點（保留同步相容）
 	static let urlKey = "SSign.installNodeURL"     // 節點基底 URL，空字串 = 用預設節點
 	static let tokenKey = "SSign.installNodeToken" // 節點 token（X-SSign-Token header）
+	static let selectedNodeKey = "SSign.installNodeSelected" // "local" / "singapore"
+	static let autoSelectKey = "SSign.installNodeAutoSelect" // 自動選擇最快（預設開）
 	static let defaultNodeURL = "https://sideloadtw.duckdns.org/ssign-node"
 
 	/// 節點 token（未設定回空字串）
 	static var token: String {
 		(UserDefaults.standard.string(forKey: tokenKey) ?? "")
 			.trimmingCharacters(in: .whitespacesAndNewlines)
+	}
+
+	/// 手動選定的節點。未設定過時沿用舊版 modeKey（1 = 新加坡），
+	/// 寫入時同步舊 modeKey，讓既有 isEnabled 判斷保持一致。
+	static var selectedNode: InstallNode {
+		get {
+			if let raw = UserDefaults.standard.string(forKey: selectedNodeKey),
+			   let node = InstallNode(rawValue: raw) {
+				return node
+			}
+			return UserDefaults.standard.integer(forKey: modeKey) == 1 ? .singapore : .local
+		}
+		set {
+			UserDefaults.standard.set(newValue.rawValue, forKey: selectedNodeKey)
+			UserDefaults.standard.set(newValue == .singapore ? 1 : 0, forKey: modeKey)
+		}
+	}
+
+	/// 自動選擇最快可用節點（預設開；使用者關掉後才用手動選擇）
+	static var autoSelect: Bool {
+		get {
+			guard UserDefaults.standard.object(forKey: autoSelectKey) != nil else { return true }
+			return UserDefaults.standard.bool(forKey: autoSelectKey)
+		}
+		set { UserDefaults.standard.set(newValue, forKey: autoSelectKey) }
 	}
 
 	/// 是否已啟用節點安裝（模式為節點且 URL 非空且合法）
@@ -61,6 +118,7 @@ enum InstallNodeError: LocalizedError {
 	case insecureNodeURL
 	case uploadFailed(String)
 	case badResponse(String)
+	case packagingFailed(String)
 
 	var errorDescription: String? {
 		switch self {
@@ -72,6 +130,8 @@ enum InstallNodeError: LocalizedError {
 			return "上傳到安裝節點失敗：\(detail)"
 		case .badResponse(let detail):
 			return "安裝節點回傳格式不正確：\(detail)"
+		case .packagingFailed(let detail):
+			return "打包 IPA 失敗：\(detail)"
 		}
 	}
 }
@@ -133,7 +193,10 @@ enum InstallNodeManager {
 		}
 
 		if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-			throw InstallNodeError.uploadFailed("HTTP \(http.statusCode)")
+			if http.statusCode == 401 || http.statusCode == 403 {
+				throw InstallNodeError.uploadFailed("節點拒絕上傳（HTTP \(http.statusCode)），請到「設定 → 安裝節點」檢查 Token 是否正確")
+			}
+			throw InstallNodeError.uploadFailed("節點回應 HTTP \(http.statusCode)")
 		}
 
 		guard
@@ -145,6 +208,42 @@ enum InstallNodeManager {
 			throw InstallNodeError.badResponse(preview.isEmpty ? "無 manifest_url" : preview)
 		}
 		return manifestURL
+	}
+
+	/// 量測節點延遲（毫秒）。本機回 0；新加坡打 GET {node}/health 計時，
+	/// 連不上或非 2xx 回 nil（視為不可用）。
+	static func measureLatency(_ node: InstallNode) async -> Int? {
+		switch node {
+		case .local:
+			return 0
+		case .singapore:
+			guard let baseURL = InstallNodeSettings.nodeBaseURL else { return nil }
+			var request = URLRequest(url: baseURL.appendingPathComponent("health"))
+			request.httpMethod = "GET"
+			request.timeoutInterval = 5
+			request.cachePolicy = .reloadIgnoringLocalCacheData
+			let start = Date()
+			guard
+				let (_, response) = try? await URLSession.shared.data(for: request),
+				let http = response as? HTTPURLResponse,
+				(200..<300).contains(http.statusCode)
+			else {
+				return nil
+			}
+			return max(1, Int(Date().timeIntervalSince(start) * 1000))
+		}
+	}
+
+	/// 依設定決定實際安裝節點：
+	/// - 自動模式（預設）：量測新加坡健康檢查，通就用新加坡（本機伺服器
+	///   需 App 保持存活供下載、可靠性較差，故不以 0ms 直接勝出），
+	///   失敗退回本機。
+	/// - 手動模式：回使用者選定的節點。
+	static func resolveInstallNode() async -> InstallNode {
+		guard InstallNodeSettings.autoSelect else {
+			return InstallNodeSettings.selectedNode
+		}
+		return await measureLatency(.singapore) != nil ? .singapore : .local
 	}
 
 	/// 組 itms-services 安裝連結

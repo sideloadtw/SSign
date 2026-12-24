@@ -26,6 +26,7 @@ struct AppearanceTintColorView: View {
 	// MARK: Body
 	var body: some View {
 		ScrollView(.horizontal, showsIndicators: false) {
+			// SSign v1.4：首張卡左緣與 section 標題／列內容同為 16pt 邊距
 			LazyHGrid(rows: [GridItem(.fixed(100))], spacing: 12) {
 				ForEach(_tintOptions, id: \.hex) { option in
 					let color = Color(hex: option.hex)
@@ -47,6 +48,8 @@ struct AppearanceTintColorView: View {
 
 						Text(option.name)
 							.font(.subheadline)
+							.multilineTextAlignment(.center)
+							.frame(maxWidth: .infinity, alignment: .center)
 							.foregroundColor(.secondary)
 					}
 					.frame(width: 120, height: 100)
@@ -62,6 +65,7 @@ struct AppearanceTintColorView: View {
 					.accessibilityLabel(Text(option.name))
 				}
 			}
+			.padding(.horizontal, 16)
 		}
 		.onChange(of: _selectedColorHex) { value in
 			UIApplication.topViewController()?.view.window?.tintColor = UIColor(Color(hex: value))

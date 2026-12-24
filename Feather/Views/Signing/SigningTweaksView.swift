@@ -89,26 +89,33 @@ extension SigningTweaksView {
 	/// 頂部說明卡：預設行為一句話 + 大按鈕
 	@ViewBuilder
 	private var _introSection: some View {
-		NBSection("注入") {
-			Text("自動判定，不需設定：選好的插件預設注入主程式；.deb 依 filter 自動配對（配到擴充功能就注入該擴充，否則注入主程式）。不做任何進階設定，就是正確行為。")
+		NBSection("新增插件", systemName: "syringe") {
+			Text("自動判定，不需設定：插件預設注入主程式，.deb 依 filter 自動配對擴充功能。")
 				.font(.subheadline)
+				.multilineTextAlignment(.leading)
+				.frame(maxWidth: .infinity, alignment: .leading)
+				.fixedSize(horizontal: false, vertical: true)
 
 			Button {
 				_isAddingPresenting = true
 			} label: {
 				Label("新增注入檔案", systemImage: "plus.circle.fill")
-					.frame(maxWidth: .infinity)
+					.labelStyle(.titleAndIcon)
+					.frame(maxWidth: .infinity, alignment: .center)
 			}
 			.buttonStyle(.borderedProminent)
 			.controlSize(.large)
 
 			if let _notice {
-				HStack(alignment: .top, spacing: 8) {
+				HStack(alignment: .top, spacing: 12) {
 					Image(systemName: "info.circle.fill")
 						.foregroundStyle(.tint)
+						.frame(width: 28, alignment: .center)
 					Text(_notice)
 						.font(.footnote)
-					Spacer()
+						.multilineTextAlignment(.leading)
+						.frame(maxWidth: .infinity, alignment: .leading)
+						.fixedSize(horizontal: false, vertical: true)
 					Button {
 						self._notice = nil
 					} label: {
@@ -120,6 +127,9 @@ extension SigningTweaksView {
 			}
 		} footer: {
 			Text("支援 .dylib、.deb、.framework、.bundle、.appex、.zip。選 .deb 只萃取 tweak dylib 與 .bundle 注入，deb 內其他檔案不會放入 App；dylib 直接注入主程式（放 Frameworks 資料夾並加入主執行檔 load command）。Instagram／RyukGram 需要 zxPluginsInject 時，請把該檔案一併選入；一般插件不要選 zx 檔案。注入後會自動設定權限 755 並做完整性檢查，每步結果顯示在簽名日誌。")
+				.multilineTextAlignment(.leading)
+				.frame(maxWidth: .infinity, alignment: .leading)
+				.fixedSize(horizontal: false, vertical: true)
 		}
 	}
 
@@ -127,39 +137,56 @@ extension SigningTweaksView {
 	@ViewBuilder
 	private var _fileListSection: some View {
 		NBSection(
-			"注入檔案",
-			secondary: options.injectionFiles.isEmpty ? nil : "\(options.injectionFiles.count) 個"
+			"已選插件",
+			secondary: options.injectionFiles.isEmpty ? "未選" : "\(options.injectionFiles.count) 個",
+			systemName: "list.number"
 		) {
 			if options.injectionFiles.isEmpty {
-				Text("尚未選擇任何注入檔案。點上方「新增注入檔案」加入插件。")
-					.font(.footnote)
-					.foregroundColor(.disabled())
+				Button {
+					_isAddingPresenting = true
+				} label: {
+					Label("尚未選擇插件，點此新增注入檔案", systemImage: "plus.circle")
+						.foregroundStyle(.secondary)
+						.fixedSize(horizontal: false, vertical: true)
+				}
+				.frame(minHeight: 44)
 			} else {
 				ForEach(Array(options.injectionFiles.enumerated()), id: \.element.absoluteString) { pair in
 					_fileRow(index: pair.offset, tweak: pair.element)
 				}
 			}
 		} footer: {
-			Text("清單順序就是插件的載入順序（1 最先載入），用上移／下移調整；左滑可移除注入。加入同名檔案會覆蓋舊的（插件更新），位置不變。")
+			Text("清單順序就是插件的載入順序（1 最先載入），用上移／下移調整；點垃圾桶或左滑移除注入。加入同名檔案會覆蓋舊的（插件更新），位置不變。")
+				.multilineTextAlignment(.leading)
+				.frame(maxWidth: .infinity, alignment: .leading)
+				.fixedSize(horizontal: false, vertical: true)
 		}
 	}
 
 	@ViewBuilder
 	private func _fileRow(index: Int, tweak: URL) -> some View {
-		HStack(spacing: 10) {
+		HStack(alignment: .center, spacing: 12) {
 			Text("\(index + 1)")
 				.font(.footnote.bold())
-				.frame(width: 24, height: 24)
+				.frame(width: 28, height: 28)
 				.background(Color.secondary.opacity(0.15))
 				.clipShape(Circle())
 
 			VStack(alignment: .leading, spacing: 3) {
 				Text(tweak.lastPathComponent)
 					.lineLimit(2)
-				_typeTag(for: tweak)
+					.multilineTextAlignment(.leading)
+					.fixedSize(horizontal: false, vertical: true)
+				HStack(spacing: 6) {
+					_typeTag(for: tweak)
+					if let size = _fileSizeText(tweak) {
+						Text(size)
+							.font(.caption)
+							.foregroundStyle(.secondary)
+					}
+				}
 			}
-
-			Spacer()
+			.frame(maxWidth: .infinity, alignment: .leading)
 
 			VStack(spacing: 2) {
 				Button {
@@ -178,6 +205,16 @@ extension SigningTweaksView {
 			}
 			.buttonStyle(.borderless)
 			.font(.footnote)
+
+			Button(role: .destructive) {
+				_remove(tweak)
+			} label: {
+				Image(systemName: "trash")
+					.frame(width: 28, height: 36, alignment: .center)
+					.contentShape(Rectangle())
+			}
+			.buttonStyle(.borderless)
+			.accessibilityLabel("移除注入 \(tweak.lastPathComponent)")
 		}
 		.swipeActions(edge: .trailing, allowsFullSwipe: true) {
 			_fileActions(tweak: tweak)
@@ -185,6 +222,14 @@ extension SigningTweaksView {
 		.contextMenu {
 			_fileActions(tweak: tweak)
 		}
+	}
+
+	private func _fileSizeText(_ url: URL) -> String? {
+		guard
+			let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber,
+			size.int64Value > 0
+		else { return nil }
+		return ByteCountFormatter.string(fromByteCount: size.int64Value, countStyle: .file)
 	}
 
 	@ViewBuilder
@@ -211,7 +256,7 @@ extension SigningTweaksView {
 	/// 進階區
 	@ViewBuilder
 	private var _advancedSection: some View {
-		NBSection("進階") {
+		NBSection("進階", systemName: "slider.horizontal.3") {
 			DisclosureGroup(isExpanded: $_advancedExpanded) {
 				_optionToggle(
 					"同時注入擴充功能",
@@ -268,22 +313,22 @@ extension SigningTweaksView {
 					isOn: $options.ensureRpath
 				)
 
-				_optionToggle(
-					"新插件排最前",
-					systemImage: "arrow.up.to.line",
-					description: "之後新增的插件排在載入順序最前面（先載入）。已在清單內的順序不變，可用上移／下移調整。",
-					isOn: $options.newPluginFirst
-				)
 			} label: {
 				VStack(alignment: .leading, spacing: 2) {
 					Label("進階注入選項", systemImage: "slider.horizontal.3")
 					Text("自動判定，不需設定——點開才看得到進階勾選清單")
 						.font(.caption)
 						.foregroundStyle(.secondary)
+						.multilineTextAlignment(.leading)
+						.fixedSize(horizontal: false, vertical: true)
+						.padding(.leading, 40)
 				}
 			}
 		} footer: {
 			Text("自動判定，不需設定：不展開、不勾選就是正確行為（主程式注入＋.deb filter 自動配對）。只有插件在擴充功能裡不生效等特殊情況才需要進來改；不確定就不要改，改錯可能讓 App 閃退。")
+				.multilineTextAlignment(.leading)
+				.frame(maxWidth: .infinity, alignment: .leading)
+				.fixedSize(horizontal: false, vertical: true)
 		}
 	}
 
@@ -301,6 +346,10 @@ extension SigningTweaksView {
 			Text(description)
 				.font(.caption)
 				.foregroundStyle(.secondary)
+				.multilineTextAlignment(.leading)
+				.frame(maxWidth: .infinity, alignment: .leading)
+				.fixedSize(horizontal: false, vertical: true)
+				.padding(.leading, 40)
 		}
 		.padding(.vertical, 2)
 	}
@@ -322,11 +371,17 @@ extension SigningTweaksView {
 				Text(description)
 					.font(.caption)
 					.foregroundStyle(.secondary)
+					.multilineTextAlignment(.leading)
+					.frame(maxWidth: .infinity, alignment: .leading)
+					.fixedSize(horizontal: false, vertical: true)
 
 				if names.isEmpty {
 					Text(emptyText)
 						.font(.footnote)
 						.foregroundColor(.disabled())
+						.multilineTextAlignment(.leading)
+						.frame(maxWidth: .infinity, alignment: .leading)
+						.fixedSize(horizontal: false, vertical: true)
 				} else {
 					ForEach(names, id: \.self) { name in
 						_checkRow(name, isOn: _containsBinding(name, in: selection))
@@ -341,6 +396,8 @@ extension SigningTweaksView {
 				Text(selection.wrappedValue.isEmpty ? autoSummary : "已勾選 \(selection.wrappedValue.count) 個（手動指定）")
 					.font(.caption)
 					.foregroundStyle(.secondary)
+					.multilineTextAlignment(.leading)
+					.fixedSize(horizontal: false, vertical: true)
 			}
 		}
 	}
@@ -350,9 +407,10 @@ extension SigningTweaksView {
 		Button {
 			isOn.wrappedValue.toggle()
 		} label: {
-			HStack(spacing: 8) {
+			HStack(alignment: .center, spacing: 12) {
 				Image(systemName: isOn.wrappedValue ? "checkmark.circle.fill" : "circle")
 					.foregroundStyle(isOn.wrappedValue ? Color.accentColor : Color.secondary)
+					.frame(width: 28, alignment: .center)
 				Text(name)
 					.foregroundStyle(.primary)
 					.lineLimit(1)
@@ -380,17 +438,21 @@ extension SigningTweaksView {
 	/// 插件工具區：提取／匯出交換包／匯入交換包
 	@ViewBuilder
 	private var _toolsSection: some View {
-		NBSection("插件工具") {
+		NBSection("插件工具", systemName: "shippingbox") {
 			DisclosureGroup {
 				if _extractables.isEmpty {
 					Text("此 App 內沒有可提取的插件（Frameworks 內無 dylib、根目錄無 .bundle）。")
+						.multilineTextAlignment(.leading)
+						.frame(maxWidth: .infinity, alignment: .leading)
+						.fixedSize(horizontal: false, vertical: true)
 						.font(.footnote)
 						.foregroundColor(.disabled())
 				} else {
 					ForEach(_extractables, id: \.absoluteString) { url in
 						ShareLink(item: url) {
-							HStack(spacing: 8) {
+							HStack(alignment: .center, spacing: 12) {
 								Image(systemName: "square.and.arrow.up")
+									.frame(width: 28, alignment: .center)
 								Text(url.lastPathComponent)
 									.lineLimit(1)
 								Spacer()
@@ -420,6 +482,9 @@ extension SigningTweaksView {
 			}
 		} footer: {
 			Text("「提取」把 App 內已有的 dylib／.bundle 分享匯出，可留作備份或注入其他 App。交換包把目前清單的注入檔案打包成一個 .lcplugin，分享給別人或換裝置時匯入即可還原同一組插件。")
+				.multilineTextAlignment(.leading)
+				.frame(maxWidth: .infinity, alignment: .leading)
+				.fixedSize(horizontal: false, vertical: true)
 		}
 	}
 }

@@ -4,6 +4,9 @@
 //
 //  Created by samara on 14.04.2025.
 //
+//  SSign v1.4 組D：簽名工作區照 LCSign 流程重做（資訊卡→注入→修改→進階摺疊→證書→開始簽名）。
+//  簽名引擎與證書檢查邏輯不動，只重組 View 層。
+//
 
 import SwiftUI
 import PhotosUI
@@ -21,6 +24,7 @@ struct SigningView: View {
 	@State private var _isFilePickerPresenting = false
 	@State private var _isImagePickerPresenting = false
 	@State private var _isSigning = false
+	@State private var _advancedExpanded = false
 	@State private var _isCheckingCertificate = false
 	@State private var _showProgress = false
 	@State private var _logEntries: [SigningLogEntry] = []
@@ -51,64 +55,29 @@ struct SigningView: View {
 		
 	// MARK: Body
 	var body: some View {
-		NBNavigationView("", displayMode: .inline) {
+		NBNavigationView("簽名工作區", displayMode: .inline) {
 			Form {
-				// SSign v1.3：App 資訊 → 自訂 → 注入插件（主要位置）→ 其他選項
-				// → 簽名證書在最下面，緊接浮動的開始簽名按鈕。
+				// LCSign 工作區流程：App 資訊卡 → 注入插件 → 修改
+				// → 進階（摺疊）→ 簽名證書 → 底部開始簽名
 				_appInfoCard(for: app)
-				_customizationOptions(for: app)
 				_injectionSection(for: app)
-				_otherOptions(for: app)
+				_customizationOptions(for: app)
+				_advancedSection(for: app)
 				_cert()
-				
-				// horrible
-				Rectangle()
-					.foregroundStyle(.clear)
-					.frame(height: 30)
-					.listRowBackground(EmptyView())
 			}
-			.overlay {
-				VStack(spacing: 0) {
-					Spacer()
-					NBVariableBlurView()
-						.frame(height: UIDevice.current.userInterfaceIdiom == .pad ? 60 : 80)
-						.rotationEffect(.degrees(180))
-						.overlay {
-							Button {
-								_start()
-							} label: {
-								NBSheetButton(
-									title: _isCheckingCertificate ? "檢查證書中…" : .localized("Start Signing"),
-									style: .prominent
-								)
-								.padding()
-							}
-							.buttonStyle(.plain)
-							.disabled(_isCheckingCertificate || _isSigning)
-							.offset(y: UIDevice.current.userInterfaceIdiom == .pad ? -20 : -40)
-						}
-				}
-				.ignoresSafeArea(edges: .bottom)
+			.labelStyle(NBAlignedLabelStyle())
+			.safeAreaInset(edge: .bottom) {
+				_startButton
 			}
-
 			.toolbar {
 				NBToolbarButton(role: .dismiss)
-				ToolbarItem(placement: .principal) {
-					// SSign 自己的標誌（不用 Feather 羽毛圖）
-					HStack(spacing: 6) {
-						Image(systemName: "signature")
-							.font(.title3.bold())
-						Text("SSign")
-							.font(.headline.bold())
-					}
-					.accessibilityLabel("SSign")
-				}
 				NBToolbarButton(
-					.localized("Reset"),
+					"還原預設",
 					style: .text,
 					placement: .topBarTrailing
 				) {
 					_temporaryOptions = OptionsManager.shared.options
+					_normalizeUncheckedOptions()
 					appIcon = nil
 				}
 			}
@@ -127,17 +96,17 @@ struct SigningView: View {
 			.fullScreenCover(isPresented: $_showProgress) {
 				SigningProgressView(
 					appName: _temporaryOptions.appName ?? app.name ?? "App",
+					expectedBundleId: _temporaryOptions.appIdentifier ?? app.identifier,
 					entries: $_logEntries,
 					isFinished: $_signFinished,
 					errorMessage: $_signError,
-					onInstall: { _finishAndNotify("Feather.installApp") },
 					onShare: { _finishAndNotify("Feather.shareApp") },
 					onClose: { _showProgress = false; dismiss() }
 				)
 			}
 			.onChange(of: _selectedPhoto) { newValue in
 				guard let newValue else { return }
-				
+
 				Task {
 					if let data = try? await newValue.loadTransferable(type: Data.self),
 					   let image = UIImage(data: data)?.resizeToSquare() {
@@ -149,6 +118,8 @@ struct SigningView: View {
 			.animation(.smooth, value: _isSigning)
 		}
 		.onAppear {
+			_normalizeUncheckedOptions()
+
 			// ppq protection
 			if
 				_optionsManager.options.ppqProtection,
@@ -158,14 +129,14 @@ struct SigningView: View {
 			{
 				_temporaryOptions.appIdentifier = "\(identifier).\(_optionsManager.options.ppqString)"
 			}
-			
+
 			if
 				let currentBundleId = app.identifier,
 				let newBundleId = _temporaryOptions.identifiers[currentBundleId]
 			{
 				_temporaryOptions.appIdentifier = newBundleId
 			}
-			
+
 			if
 				let currentName = app.name,
 				let newName = _temporaryOptions.displayNames[currentName]
@@ -174,33 +145,91 @@ struct SigningView: View {
 			}
 		}
 	}
+
+	/// 勾選結果未選的行為不套用舊設定：僅修改設定（不簽名）、
+	/// 安裝後自動安裝／刪除都不出現、也不生效。
+	private func _normalizeUncheckedOptions() {
+		_temporaryOptions.signingOption = .default
+		_temporaryOptions.post_installAppAfterSigned = false
+		_temporaryOptions.post_deleteAppAfterSigned = false
+	}
+
+	/// 底部大顆開始簽名（固定在安全區上方，不隨清單捲走）
+	@ViewBuilder
+	private var _startButton: some View {
+		Button {
+			_start()
+		} label: {
+			HStack(spacing: 8) {
+				if _isCheckingCertificate {
+					ProgressView()
+						.tint(.white)
+				} else {
+					Image(systemName: "signature")
+				}
+				Text(_isCheckingCertificate ? "檢查證書中…" : "開始簽名")
+					.font(.headline)
+			}
+			.frame(maxWidth: .infinity, alignment: .center)
+			.frame(height: 52)
+			.foregroundStyle(.white)
+			.background(
+				RoundedRectangle(cornerRadius: 14, style: .continuous)
+					.fill(Color.accentColor)
+			)
+			.opacity(_isCheckingCertificate || _isSigning ? 0.55 : 1)
+		}
+		.buttonStyle(.plain)
+		.disabled(_isCheckingCertificate || _isSigning)
+		.padding(.horizontal, 16)
+		.padding(.top, 10)
+		.padding(.bottom, 8)
+		.background(.bar)
+	}
 }
 
 // MARK: - Extension: View
 extension SigningView {
 	@ViewBuilder
 	private func _appInfoCard(for app: AppInfoPresentable) -> some View {
-		NBSection("App 資訊") {
-			HStack(spacing: 14) {
+		NBSection("App 資訊", systemName: "info.circle") {
+			HStack(alignment: .center, spacing: 16) {
 				if let icon = appIcon {
-					Image(uiImage: icon).appIconStyle()
+					Image(uiImage: icon).appIconStyle(size: 60)
 				} else {
-					FRAppIconView(app: app, size: 56)
+					FRAppIconView(app: app, size: 60)
 				}
 				VStack(alignment: .leading, spacing: 3) {
 					Text(_temporaryOptions.appName ?? app.name ?? "未知 App")
 						.font(.headline)
+						.multilineTextAlignment(.leading)
+						.fixedSize(horizontal: false, vertical: true)
 					Text(_temporaryOptions.appIdentifier ?? app.identifier ?? "")
 						.font(.footnote)
 						.foregroundStyle(.secondary)
-					Text("版本 \(_temporaryOptions.appVersion ?? app.version ?? "-")")
-						.font(.footnote)
-						.foregroundStyle(.secondary)
+						.multilineTextAlignment(.leading)
+						.fixedSize(horizontal: false, vertical: true)
+					HStack(spacing: 6) {
+						_chip(app.isSigned ? "已簽名" : "未簽名", color: app.isSigned ? .green : .orange)
+						_chip("版本 \(_temporaryOptions.appVersion ?? app.version ?? "-")", color: .secondary)
+					}
+					.padding(.top, 2)
 				}
-				Spacer()
+				.frame(maxWidth: .infinity, alignment: .leading)
 			}
 			.padding(.vertical, 4)
 		}
+	}
+
+	private func _chip(_ title: String, color: Color) -> some View {
+		Text(title)
+			.font(.caption2.bold())
+			.lineLimit(1)
+			.padding(.horizontal, 7)
+			.padding(.vertical, 3)
+			.background(color.opacity(0.15))
+			.foregroundStyle(color)
+			.clipShape(Capsule())
 	}
 
 	private func _finishAndNotify(_ name: String) {
@@ -218,48 +247,7 @@ extension SigningView {
 		}
 	}
 
-	@ViewBuilder
-	private func _customizationOptions(for app: AppInfoPresentable) -> some View {
-		NBSection("自訂") {
-			Menu {
-				Button(.localized("Select Alternative Icon"), systemImage: "app.dashed") { _isAltPickerPresenting = true }
-				Button(.localized("Choose from Files"), systemImage: "folder") { _isFilePickerPresenting = true }
-				Button(.localized("Choose from Photos"), systemImage: "photo") { _isImagePickerPresenting = true }
-			} label: {
-				if let icon = appIcon {
-					Image(uiImage: icon)
-						.appIconStyle()
-				} else {
-					FRAppIconView(app: app, size: 56)
-				}
-			}
-			
-			_infoCell(.localized("Name"), desc: _temporaryOptions.appName ?? app.name) {
-				SigningPropertiesView(
-					title: .localized("Name"),
-					initialValue: _temporaryOptions.appName ?? (app.name ?? ""),
-					bindingValue: $_temporaryOptions.appName
-				)
-			}
-			_infoCell(.localized("Identifier"), desc: _temporaryOptions.appIdentifier ?? app.identifier) {
-				SigningPropertiesView(
-					title: .localized("Identifier"),
-					initialValue: _temporaryOptions.appIdentifier ?? (app.identifier ?? ""),
-					bindingValue: $_temporaryOptions.appIdentifier
-				)
-			}
-			_infoCell(.localized("Version"), desc: _temporaryOptions.appVersion ?? app.version) {
-				SigningPropertiesView(
-					title: .localized("Version"),
-					initialValue: _temporaryOptions.appVersion ?? (app.version ?? ""),
-					bindingValue: $_temporaryOptions.appVersion
-				)
-			}
-		}
-	}
-	
-	/// SSign v1.3：注入插件入口放在簽名頁主要位置（自訂之後），
-	/// 不再埋在「修改／自訂」摺疊裡；顯示已選插件數。
+	/// 注入插件：工作區最主要的操作，放在資訊卡正下方、已選數一眼可見
 	@ViewBuilder
 	private func _injectionSection(for app: AppInfoPresentable) -> some View {
 		let count = _temporaryOptions.injectionFiles.count
@@ -279,22 +267,22 @@ extension SigningView {
 					Image(systemName: "syringe.fill")
 						.font(.title3)
 						.foregroundStyle(.tint)
-						.frame(width: 36, height: 36)
+						.frame(width: 40, height: 40)
 						.background(Color.accentColor.opacity(0.15))
-						.clipShape(RoundedRectangle(cornerRadius: 9))
+						.clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
 					VStack(alignment: .leading, spacing: 3) {
 						Text(count == 0 ? "選擇注入插件" : "已選 \(count) 個插件")
 							.font(.headline)
-						Text(count == 0 ? "點此加入 .dylib／.deb 等插件" : "點此查看或調整注入清單")
+						Text(count == 0 ? "點此加入 .dylib／.deb／.framework 等插件" : "點此查看、調整順序或移除插件")
 							.font(.footnote)
 							.foregroundStyle(.secondary)
+							.fixedSize(horizontal: false, vertical: true)
 						Text("自動判定，不需設定")
 							.font(.caption.bold())
 							.foregroundStyle(.tint)
 					}
-
-					Spacer()
+					.frame(maxWidth: .infinity, alignment: .leading)
 
 					if count > 0 {
 						Text("\(count)")
@@ -309,13 +297,185 @@ extension SigningView {
 				.padding(.vertical, 6)
 			}
 		} footer: {
-			Text("自動判定，不需設定：插件預設注入主程式，.deb 依 filter 自動配對（配到擴充功能就注入該擴充，否則注入主程式）。注入哪些擴充功能、依賴框架等進階勾選收在注入頁的「進階」裡，不設定就是正確行為。")
+			Text("插件預設注入主程式，.deb 依 filter 自動配對擴充功能；不做進階設定就是正確行為。")
+		}
+	}
+
+	/// 修改：圖示／名稱／識別碼／版本，每列點進去改、改過會標示
+	@ViewBuilder
+	private func _customizationOptions(for app: AppInfoPresentable) -> some View {
+		NBSection("修改", systemName: "pencil.and.scribble") {
+			Menu {
+				Button("選擇 App 內替代圖示", systemImage: "app.dashed") { _isAltPickerPresenting = true }
+				Button("從檔案選擇圖示", systemImage: "folder") { _isFilePickerPresenting = true }
+				Button("從照片選擇圖示", systemImage: "photo") { _isImagePickerPresenting = true }
+				if appIcon != nil {
+					Divider()
+					Button("還原原始圖示", systemImage: "arrow.counterclockwise", role: .destructive) {
+						appIcon = nil
+					}
+				}
+			} label: {
+				HStack(spacing: 12) {
+					if let icon = appIcon {
+						Image(uiImage: icon)
+							.appIconStyle(size: 40)
+					} else {
+						FRAppIconView(app: app, size: 40)
+					}
+					VStack(alignment: .leading, spacing: 2) {
+						Text("App 圖示")
+							.foregroundStyle(.primary)
+						Text(appIcon == nil ? "點此更換圖示" : "已更換圖示，點此再換或還原")
+							.font(.footnote)
+							.foregroundStyle(.secondary)
+					}
+					.frame(maxWidth: .infinity, alignment: .leading)
+					Image(systemName: "chevron.up.chevron.down")
+						.font(.footnote)
+						.foregroundStyle(.secondary)
+				}
+				.contentShape(Rectangle())
+			}
+			.buttonStyle(.plain)
+
+			_infoCell(
+				"名稱",
+				systemImage: "textformat",
+				desc: _temporaryOptions.appName ?? app.name,
+				isModified: _temporaryOptions.appName != nil && _temporaryOptions.appName != app.name
+			) {
+				SigningPropertiesView(
+					title: "名稱",
+					initialValue: _temporaryOptions.appName ?? (app.name ?? ""),
+					bindingValue: $_temporaryOptions.appName
+				)
+			}
+			_infoCell(
+				"識別碼（Bundle ID）",
+				systemImage: "barcode",
+				desc: _temporaryOptions.appIdentifier ?? app.identifier,
+				isModified: _temporaryOptions.appIdentifier != nil && _temporaryOptions.appIdentifier != app.identifier
+			) {
+				SigningPropertiesView(
+					title: "識別碼（Bundle ID）",
+					initialValue: _temporaryOptions.appIdentifier ?? (app.identifier ?? ""),
+					bindingValue: $_temporaryOptions.appIdentifier
+				)
+			}
+			_infoCell(
+				"版本",
+				systemImage: "number",
+				desc: _temporaryOptions.appVersion ?? app.version,
+				isModified: _temporaryOptions.appVersion != nil && _temporaryOptions.appVersion != app.version
+			) {
+				SigningPropertiesView(
+					title: "版本",
+					initialValue: _temporaryOptions.appVersion ?? (app.version ?? ""),
+					bindingValue: $_temporaryOptions.appVersion
+				)
+			}
+		}
+	}
+
+	/// 進階：entitlements／依賴／框架與擴充／簽名選項，預設摺疊
+	@ViewBuilder
+	private func _advancedSection(for app: AppInfoPresentable) -> some View {
+		NBSection("進階", systemName: "slider.horizontal.3") {
+			DisclosureGroup(isExpanded: $_advancedExpanded) {
+				NavigationLink {
+					SigningEntitlementsView(
+						bindingValue: $_temporaryOptions.appEntitlementsFile,
+						app: app
+					)
+				} label: {
+					_advancedRow(
+						"權限（Entitlements）",
+						systemImage: "doc.plaintext",
+						subtitle: _temporaryOptions.appEntitlementsFile == nil
+							? "檢視目前權限，或選擇自訂 entitlements 檔案"
+							: "已選自訂檔案：\(_temporaryOptions.appEntitlementsFile?.lastPathComponent ?? "")"
+					)
+				}
+
+				NavigationLink {
+					SigningDylibView(
+						app: app,
+						options: $_temporaryOptions.optional()
+					)
+				} label: {
+					_advancedRow(
+						"依賴編輯",
+						systemImage: "link",
+						subtitle: "掃描主執行檔依賴，移除、改路徑或新增 load path"
+					)
+				}
+
+				NavigationLink {
+					SigningFrameworksView(
+						app: app,
+						options: $_temporaryOptions.optional()
+					)
+				} label: {
+					_advancedRow(
+						"框架與擴充功能",
+						systemImage: "puzzlepiece.extension",
+						subtitle: "關閉開關＝簽名時移除該框架或擴充功能"
+					)
+				}
+
+				NavigationLink {
+					Form {
+						SigningOptionsView(
+							options: $_temporaryOptions,
+							temporaryOptions: _optionsManager.options
+						)
+					}
+					.labelStyle(NBAlignedLabelStyle())
+					.navigationTitle("簽名選項")
+				} label: {
+					_advancedRow(
+						"簽名選項",
+						systemImage: "gearshape",
+						subtitle: "最低系統版本、檔案存取、移除描述檔等"
+					)
+				}
+			} label: {
+				VStack(alignment: .leading, spacing: 2) {
+					Label("進階選項", systemImage: "slider.horizontal.3")
+					Text("不展開就是預設正確行為，特殊需求才需要改")
+						.font(.caption)
+						.foregroundStyle(.secondary)
+						.fixedSize(horizontal: false, vertical: true)
+						.padding(.leading, 40)
+				}
+			}
 		}
 	}
 
 	@ViewBuilder
+	private func _advancedRow(_ title: String, systemImage: String, subtitle: String) -> some View {
+		HStack(spacing: 12) {
+			Image(systemName: systemImage)
+				.frame(width: 28, alignment: .center)
+				.foregroundStyle(.tint)
+			VStack(alignment: .leading, spacing: 2) {
+				Text(title)
+					.foregroundStyle(.primary)
+				Text(subtitle)
+					.font(.footnote)
+					.foregroundStyle(.secondary)
+					.fixedSize(horizontal: false, vertical: true)
+			}
+			.frame(maxWidth: .infinity, alignment: .leading)
+		}
+		.padding(.vertical, 2)
+	}
+
+	/// 簽名證書：開始簽名前最後確認的一列，點進去換證書
+	@ViewBuilder
 	private func _cert() -> some View {
-		NBSection("簽名證書") {
+		NBSection("簽名證書", systemName: "checkmark.seal") {
 			if let cert = _selectedCert() {
 				NavigationLink {
 					CertificatesView(selectedCert: $_temporaryCertificate)
@@ -325,58 +485,51 @@ extension SigningView {
 					)
 				}
 			} else {
-				Text(.localized("No Certificate"))
-					.font(.footnote)
-					.foregroundColor(.disabled())
+				NavigationLink {
+					CertificatesView(selectedCert: $_temporaryCertificate)
+				} label: {
+					Label("尚未選擇證書，點此新增或選擇", systemImage: "exclamationmark.triangle")
+						.foregroundStyle(.orange)
+						.fixedSize(horizontal: false, vertical: true)
+				}
 			}
+		} footer: {
+			Text("開始簽名前會先檢查證書撤銷與到期狀態，有問題會先警告再讓你決定。")
 		}
 	}
-	
+
 	@ViewBuilder
-	private func _otherOptions(for app: AppInfoPresentable) -> some View {
-		NBSection("其他選項") {
-			DisclosureGroup(.localized("Modify")) {
-				NavigationLink(.localized("Existing Dylibs")) {
-					SigningDylibView(
-						app: app,
-						options: $_temporaryOptions.optional()
-					)
-				}
-				
-				NavigationLink(.localized("Frameworks & PlugIns")) {
-					SigningFrameworksView(
-						app: app,
-						options: $_temporaryOptions.optional()
-					)
-				}
-			
-				NavigationLink(.localized("Entitlements") + " (BETA)") {
-					SigningEntitlementsView(
-						bindingValue: $_temporaryOptions.appEntitlementsFile,
-						app: app
-					)
-				}
-				// SSign v1.3：注入插件已拉到上方主要區塊，這裡不再重複放入口。
-			}
-			
-			NavigationLink(.localized("Properties")) {
-				Form { SigningOptionsView(
-					options: $_temporaryOptions,
-					temporaryOptions: _optionsManager.options
-				)}
-				.navigationTitle(.localized("Properties"))
-			}
-		}
-	}
-	
-	@ViewBuilder
-	private func _infoCell<V: View>(_ title: String, desc: String?, @ViewBuilder destination: () -> V) -> some View {
+	private func _infoCell<V: View>(
+		_ title: String,
+		systemImage: String,
+		desc: String?,
+		isModified: Bool,
+		@ViewBuilder destination: () -> V
+	) -> some View {
 		NavigationLink {
 			destination()
 		} label: {
-			LabeledContent(title) {
-				Text(desc ?? .localized("Unknown"))
+			HStack(spacing: 12) {
+				Image(systemName: systemImage)
+					.frame(width: 28, alignment: .center)
+					.foregroundStyle(.tint)
+				VStack(alignment: .leading, spacing: 2) {
+					HStack(spacing: 6) {
+						Text(title)
+							.foregroundStyle(.primary)
+						if isModified {
+							_chip("已修改", color: .accentColor)
+						}
+					}
+					Text(desc ?? .localized("Unknown"))
+						.font(.footnote)
+						.foregroundStyle(.secondary)
+						.multilineTextAlignment(.leading)
+						.fixedSize(horizontal: false, vertical: true)
+				}
+				.frame(maxWidth: .infinity, alignment: .leading)
 			}
+			.padding(.vertical, 2)
 		}
 	}
 }
