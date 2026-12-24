@@ -93,7 +93,7 @@ struct Options: Codable, Equatable {
 	var identifiers: [String: String]
 	/// App name list which matches and replaces
 	var displayNames: [String: String]
-	/// Array of files (`.dylib`, `.deb` ) to extract and inject
+	/// Array of files (`.dylib`, `.deb`, `.framework`, `.bundle`, `.appex`, `.zip`) to extract and inject
 	var injectionFiles: [URL]
 	/// Mach-o load paths to remove (i.e. `@executable_path/demo1.dylib`)
 	var disInjectionFiles: [String]
@@ -119,6 +119,30 @@ struct Options: Codable, Equatable {
 	var injectIntoExtensions: Bool
 	/// If app should merge entitlements with the binary.
 	var mergeEntitlements: Bool
+
+	// MARK: SSign 注入結合（LCSign＋自家注入工具）
+	// 新欄位靠 OptionsManager 既有 merge 與舊設定合併：舊 JSON 缺欄位時
+	// 以 defaultOptions 的值補上，不需要遷移。
+
+	/// 進階：開啟才注入 .deb 內含的 .framework；關閉（預設）維持只萃取 dylib＋.bundle
+	var injectDebFrameworks: Bool
+	/// 新插件排最前：注入檔案以反序處理，最後加入的插件 load command 排最前面
+	var newPluginFirst: Bool
+	/// 依賴框架注入目標（App 內 Frameworks/ 下的 framework 名稱）：
+	/// 本次注入的 dylib load command 會加到這些 framework 的執行檔
+	var dependencyFrameworkTargets: [String]
+	/// 擴充功能注入名單（appex 名稱）；非空時只注入名單內的擴充功能
+	var extensionTargets: [String]
+	/// 主執行檔依賴路徑編輯（舊 load path -> 新 load path）
+	var dependencyPathEdits: [String: String]
+	/// 主執行檔新增的 load path 清單
+	var dependencyAdditions: [String]
+	/// 全域重寫舊 Substrate 路徑（主執行檔＋注入檔＋App 內 frameworks）
+	var substrateRewriteAll: Bool
+	/// 清理 App 根目錄與 Frameworks/ 同名重複的 dylib 殘留
+	var cleanupRootDylibs: Bool
+	/// 檢查主執行檔 rpath，缺 @executable_path/Frameworks 時記錄並警告
+	var ensureRpath: Bool
 
 	// MARK: Experiments
 	
@@ -166,7 +190,19 @@ struct Options: Codable, Equatable {
 		changeLanguageFilesForCustomDisplayName: false,
 		injectIntoExtensions: false,
 		mergeEntitlements: false,
-		
+
+		// MARK: SSign 注入結合
+
+		injectDebFrameworks: false,
+		newPluginFirst: false,
+		dependencyFrameworkTargets: [],
+		extensionTargets: [],
+		dependencyPathEdits: [:],
+		dependencyAdditions: [],
+		substrateRewriteAll: false,
+		cleanupRootDylibs: true,
+		ensureRpath: true,
+
 		// MARK: Experiments
 		
 		experiment_supportLiquidGlass: false,

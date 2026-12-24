@@ -18,10 +18,6 @@ struct SettingsView: View {
 	@AppStorage("SSign.installNodeMode") private var _installNodeMode: Int = 0
 	@AppStorage("SSign.installNodeURL") private var _installNodeURL: String = ""
 	@AppStorage("SSign.installNodeToken") private var _installNodeToken: String = ""
-	@StateObject private var _iCloudBackup = iCloudBackup.shared
-	@State private var _iCloudMessage: String = ""
-	@State private var _isICloudMessagePresenting = false
-	@State private var _isRestoreConfirmPresenting = false
 	@State private var _currentIcon: String? = UIApplication.shared.alternateIconName
 	
 	// MARK: Fetch
@@ -104,8 +100,6 @@ struct SettingsView: View {
 
 				_installNodeSection()
 
-				_iCloudSection()
-
 				_directories()
                 
 				Section {
@@ -115,24 +109,6 @@ struct SettingsView: View {
 				} footer: {
 					Text(.localized("Reset the applications sources, certificates, apps, and general contents."))
 				}
-			}
-			.alert("iCloud 備份", isPresented: $_isICloudMessagePresenting) {
-				Button("好", role: .cancel) {}
-			} message: {
-				Text(_iCloudMessage)
-			}
-			.confirmationDialog(
-				"從 iCloud 還原會覆蓋目前設定與證書，確定要還原嗎？",
-				isPresented: $_isRestoreConfirmPresenting,
-				titleVisibility: .visible
-			) {
-				Button("還原", role: .destructive) {
-					Task {
-						_iCloudMessage = await _iCloudBackup.restore()
-						_isICloudMessagePresenting = true
-					}
-				}
-				Button("取消", role: .cancel) {}
 			}
 		}
 	}
@@ -184,44 +160,6 @@ extension SettingsView {
 		}
 	}
 
-	// SSign v1.2：iCloud 備份/還原
-	@ViewBuilder
-	private func _iCloudSection() -> some View {
-		NBSection("iCloud 備份") {
-			LabeledContent("上次備份") {
-				if let date = _iCloudBackup.lastBackupDate {
-					Text(date.formatted(date: .abbreviated, time: .shortened))
-				} else {
-					Text("尚未備份")
-						.foregroundStyle(.secondary)
-				}
-			}
-			Button {
-				Task {
-					_iCloudMessage = await _iCloudBackup.backup()
-					_isICloudMessagePresenting = true
-				}
-			} label: {
-				Label("備份到 iCloud", systemImage: "icloud.and.arrow.up")
-			}
-			.disabled(_iCloudBackup.isWorking)
-			Button {
-				_isRestoreConfirmPresenting = true
-			} label: {
-				Label("從 iCloud 還原", systemImage: "icloud.and.arrow.down")
-			}
-			.disabled(_iCloudBackup.isWorking)
-			if _iCloudBackup.isWorking {
-				HStack(spacing: 10) {
-					ProgressView()
-					Text("處理中…")
-						.foregroundStyle(.secondary)
-				}
-			}
-		} footer: {
-			Text("備份設定與證書檔案到 iCloud。若目前簽名權限沒有 iCloud entitlement，備份會明確提示未同步，不會假裝成功。")
-		}
-	}
 
 	@ViewBuilder
 	private func _directories() -> some View {

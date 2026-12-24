@@ -297,6 +297,7 @@ extension SigningView {
 				
 				NavigationLink(.localized("Tweaks")) {
 					SigningTweaksView(
+						app: app,
 						options: $_temporaryOptions
 					)
 				}

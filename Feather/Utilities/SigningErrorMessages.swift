@@ -62,8 +62,8 @@ enum SigningErrorMessages {
 			switch tweakError {
 			case .unsupportedFileExtension(let name):
 				title = "注入失敗"
-				detail = "注入檔案格式不支援：\(name)。只支援 .dylib 與 .deb（.deb 只萃取 dylib 與 .bundle）。"
-				advice = "改選 .dylib 或 .deb 檔案再簽名。"
+				detail = "注入檔案格式不支援：\(name)。只支援 .dylib、.deb、.framework、.bundle、.appex 與 .zip。"
+				advice = "改選 .dylib、.deb、.framework、.bundle、.appex 或 .zip 檔案再簽名。"
 			case .decompressionFailed(let name):
 				title = "注入失敗"
 				detail = "注入檔案解壓失敗：\(name)，檔案可能已損壞或不是有效的 deb。"
@@ -79,7 +79,7 @@ enum SigningErrorMessages {
 			case .noInjectableContent(let name):
 				title = "deb 內沒有可注入的內容"
 				detail = "\(name) 裡找不到 tweak dylib（MobileSubstrate/DynamicLibraries）或 .bundle。依預設 deb 只萃取這兩種，其餘檔案不會放入 App。"
-				advice = "確認這是 tweak 的 deb；若插件是 .framework 形式，請改用它提供的 dylib 或已打包好的 IPA。"
+				advice = "確認這是 tweak 的 deb；若插件是 .framework 形式，可開啟進階「注入 deb 內 framework」，或改選 framework 檔直接注入。"
 			case .injectionFailed(let name):
 				title = "注入失敗"
 				detail = "無法把 \(name) 加入主執行檔的 load command，可能是主執行檔 header 空間不足或已被其他工具改壞。"

@@ -5,10 +5,14 @@
 //  Created by samara on 8/17/24.
 //  Copyright (c) 2024 Samara M (khcrysalis)
 //
-//  SSign v1.2 注入預設行為（固定，不提供注入方式選擇）：
-//  1. 使用者選 .deb 時只萃取 tweak .dylib 與 .bundle 注入，deb 內其他檔案
-//     （含 .framework）不塞進 App；選 .dylib 直接注入主程式：放 Frameworks/
-//     並在主執行檔加 load command（@executable_path/Frameworks/<name>）。
+//  SSign v1.2 注入行為（LCSign 注入功能＋自家注入工具結合；
+//  LoadControl 與注入方式選擇已明確移除，不加回）：
+//  預設行為（固定）：
+//  1. 使用者選 .deb 時預設只萃取 tweak .dylib 與 .bundle 注入，deb 內其他檔案
+//     不塞進 App；deb 內 .framework 只有進階選項 injectDebFrameworks 開啟才注入。
+//     選 .dylib／.framework 直接注入主程式：放 Frameworks/ 並在主執行檔加
+//     load command（@executable_path/Frameworks/<name>）；.bundle 放 App 根目錄；
+//     .appex 複製到 PlugIns/；.zip 解壓後遞迴辨識上述類型依序處理。
 //     唯一例外是內建 ellekit.deb（Substrate 替代層），它本來就以
 //     CydiaSubstrate.framework 形式提供，不屬於使用者選的 deb。
 //  2. zxPluginsInject 只用於 Instagram／RyukGram 情境，或使用者自己選了
@@ -16,14 +20,18 @@
 //     非上述情境的 deb 內若夾帶 zxPluginsInject.dylib，會略過不注入。
 //  3. 注入後不做 LIEF 類 Mach-O 重寫後處理；只用 zsign 原地加 load command，
 //     tweak 本體不重寫（僅在它硬連結舊 Substrate 路徑時原地改該路徑字串）。
-//  4. 注入的 dylib 與 .bundle 內執行檔一律設權限 755。
+//  4. 注入的 dylib、framework／appex／.bundle 內執行檔一律設權限 755。
 //  5. 注入後做 Mach-O 完整性檢查（唯讀解析）：主執行檔 header 可解析、
-//     load command 指向的注入 dylib 存在且權限 755；失敗丟 TweakHandlerError，
+//     load command 指向的注入檔案存在且權限 755；失敗丟 TweakHandlerError，
 //     由 SigningErrorMessages 轉繁中原因。每步都寫簽名日誌（onProgress＋AppLog）。
+//  結合功能（Options 控制）：deb filter plist 配對擴充功能、依賴框架注入、
+//  擴充功能名單、依賴路徑編輯／新增、全域 Substrate 路徑重寫、
+//  根目錄重複 dylib 清理、rpath 檢查、新插件排最前、同名插件覆蓋更新。
 //
 
 import Foundation
 import Zsign
+import Zip
 import OSLog
 
 class TweakHandler {
@@ -35,9 +43,22 @@ class TweakHandler {
 	private var _debDirectories: [_DebDirectory] = []
 	private var _injectedLoads: [_InjectedLoad] = []
 	private var _injectedBundles: [URL] = []
+	private var _injectedFrameworks: [URL] = []
+	private var _injectedAppex: [URL] = []
+	/// 只注入擴充功能（filter 配對）、沒進主執行檔的 dylib，完整性檢查驗存在＋755
+	private var _injectedStandaloneFiles: [_InjectedLoad] = []
+	/// 依賴框架注入紀錄（完整性檢查驗 load command 已加進目標 framework）
+	private var _dependencyLoads: [_DependencyLoad] = []
+	/// 注入主程式的 dylib 名稱（injectIntoExtensions 用）
 	private var _injectedDylibNames: [String] = []
+	/// 本次注入的全部 dylib 名稱（含只進擴充功能的；依賴框架注入用）
+	private var _allInjectedDylibNames: [String] = []
 	private var _zxDylibNames: [String] = []
 	private var _extensionInjectedKeys: Set<String> = []
+	/// deb filter plist 配對：dylib 檔名（小寫）-> Filter.Bundles 的 bundle ID 清單
+	private var _filterBundleIDs: [String: [String]] = [:]
+	/// filter 配對到擴充功能的待注入清單（等全部檔案處理完、appex 都就位再注入）
+	private var _filterExtensionInjections: [(dylibName: String, bundleIDs: [String])] = []
 	private var _elleKitURL: URL?
 
 	private let _app: URL
@@ -67,6 +88,12 @@ class TweakHandler {
 	private struct _InjectedLoad {
 		let loadPath: String
 		let fileURL: URL
+		let displayName: String
+	}
+
+	private struct _DependencyLoad {
+		let targetExecutableURL: URL
+		let loadPath: String
 		let displayName: String
 	}
 
@@ -149,9 +176,12 @@ class TweakHandler {
 			guard !_urls.isEmpty else { return }
 		}
 
-		_log("注入開始：固定預設行為（dylib 直接注入主程式、.deb 只取 dylib＋.bundle、不做 Mach-O 重寫後處理）")
+		_log("注入開始：預設行為（dylib／framework 直接注入主程式、.deb 預設只取 dylib＋.bundle、不做 Mach-O 重寫後處理）")
+		if _options.injectDebFrameworks {
+			_log("進階：已開啟 injectDebFrameworks，.deb 內 .framework 也會注入")
+		}
 		if _userSuppliedZX {
-			_log("zxPluginsInject：使用者自備檔案，將注入主程式與所有擴充功能")
+			_log("zxPluginsInject：使用者自備檔案，將注入主程式與擴充功能")
 		} else if _isInstagramContext || _userSuppliedRyukGram {
 			_log("zxPluginsInject：偵測到 Instagram／RyukGram 情境；未自備 zx 檔案時不自動加入（IPA 內若已內建，完整性檢查會驗證其存在）")
 		} else {
@@ -164,18 +194,24 @@ class TweakHandler {
 		try _fileManager.createDirectoryIfNeeded(at: baseTmpDir)
 		defer { try? _fileManager.removeItem(at: baseTmpDir) }
 
-		for url in _urls {
-			let isInternalElleKit = (url == _elleKitURL)
-			switch url.pathExtension.lowercased() {
-			case "dylib":
-				try await _handleDylib(at: url, sourceName: url.lastPathComponent)
-			case "deb":
-				try await _handleDeb(at: url, baseTmpDir: baseTmpDir, isInternalElleKit: isInternalElleKit)
-			case "bundle":
-				try await _handleBundle(at: url, sourceName: url.lastPathComponent)
-			default:
-				throw TweakHandlerError.unsupportedFileExtension(url.lastPathComponent)
-			}
+		// 新插件排最前：反序處理使用者檔案，最後加入的插件 load command 排最前面；
+		// 內建 ElleKit 是 Substrate 替代層，永遠最先注入不參與反序
+		var orderedURLs = _urls
+		if _options.newPluginFirst {
+			let elleKitURLs = orderedURLs.filter { $0 == _elleKitURL }
+			let userURLs = orderedURLs.filter { $0 != _elleKitURL }
+			orderedURLs = elleKitURLs + userURLs.reversed()
+			_log("新插件排最前：注入檔案反序處理（最後加入的插件先注入，load command 排最前面）")
+		}
+
+		for url in orderedURLs {
+			try await _handleInjectionFile(
+				at: url,
+				sourceName: url.lastPathComponent,
+				isInternalElleKit: url == _elleKitURL,
+				baseTmpDir: baseTmpDir,
+				depth: 0
+			)
 		}
 
 		// check contents of data.tar's extracted from debs
@@ -186,7 +222,7 @@ class TweakHandler {
 				case "dylib":
 					try await _handleDylib(at: item.url, sourceName: item.sourceName)
 				case "framework":
-					// 只有內建 ElleKit 的 framework 會走到這裡（使用者 deb 的已在萃取階段略過）
+					// 內建 ElleKit 的 framework，或 injectDebFrameworks 開啟時使用者 deb 的 framework
 					try await _handleFramework(at: item.url, sourceName: item.sourceName)
 				case "bundle":
 					try await _handleBundle(at: item.url, sourceName: item.sourceName)
@@ -196,7 +232,11 @@ class TweakHandler {
 			}
 		}
 
+		// deb filter plist 配對到的擴充功能（等 appex 都就位後再注入）
+		_injectFilterMatchedExtensions()
+
 		// zx 依經驗要同時進擴充功能；一般 dylib 只有開啟選項時才進擴充功能
+		// （extensionTargets 非空時只注入名單內的擴充功能）
 		if !_zxDylibNames.isEmpty {
 			_injectIntoAllExtensions(dylibNames: _zxDylibNames, reason: "zxPluginsInject")
 		}
@@ -204,10 +244,131 @@ class TweakHandler {
 			_injectIntoAllExtensions(dylibNames: _injectedDylibNames, reason: "已開啟「注入擴充功能」")
 		}
 
+		// 結合功能：依賴框架注入、依賴路徑編輯／新增、全域 Substrate 重寫、
+		// 根目錄重複 dylib 清理、rpath 檢查，最後才做完整性檢查
+		try _injectIntoDependencyFrameworks()
+		try _applyDependencyEdits()
+		_cleanupRootDylibs()
+		_checkRpath()
+
 		try verifyInjectionIntegrity(stage: "注入後")
 	}
 
 	// MARK: - 注入單一檔案
+
+	// 統一分派：使用者選的檔案與 .zip 內遞迴辨識到的檔案都走這裡
+	private func _handleInjectionFile(
+		at url: URL,
+		sourceName: String,
+		isInternalElleKit: Bool,
+		baseTmpDir: URL,
+		depth: Int
+	) async throws {
+		switch url.pathExtension.lowercased() {
+		case "dylib":
+			try await _handleDylib(at: url, sourceName: sourceName)
+		case "deb":
+			try await _handleDeb(at: url, baseTmpDir: baseTmpDir, isInternalElleKit: isInternalElleKit)
+		case "framework":
+			try await _handleFramework(at: url, sourceName: sourceName)
+		case "bundle":
+			try await _handleBundle(at: url, sourceName: sourceName)
+		case "appex":
+			try await _handleAppex(at: url, sourceName: sourceName)
+		case "zip":
+			try await _handleZip(at: url, sourceName: sourceName, baseTmpDir: baseTmpDir, depth: depth)
+		default:
+			throw TweakHandlerError.unsupportedFileExtension(url.lastPathComponent)
+		}
+	}
+
+	// .zip：解壓後遞迴辨識 dylib／deb／framework／bundle／appex 並依序處理；
+	// framework／bundle／appex 是目錄單位，不再往內遞迴
+	private func _handleZip(at url: URL, sourceName: String, baseTmpDir: URL, depth: Int) async throws {
+		guard depth < 3 else {
+			throw TweakHandlerError.decompressionFailed("\(sourceName)（zip 巢狀層數過深）")
+		}
+
+		let uniqueSubDir = baseTmpDir.appendingPathComponent(UUID().uuidString)
+		try _fileManager.createDirectoryIfNeeded(at: uniqueSubDir)
+
+		_log("解壓：\(sourceName)…")
+		do {
+			try Zip.unzipFile(
+				url,
+				destination: uniqueSubDir,
+				overwrite: true,
+				password: nil,
+				progress: { _ in }
+			)
+		} catch {
+			throw TweakHandlerError.decompressionFailed(sourceName)
+		}
+
+		var found: [URL] = []
+		func collect(in directory: URL) throws {
+			let contents = try _fileManager.contentsOfDirectory(
+				at: directory,
+				includingPropertiesForKeys: nil,
+				options: [.skipsHiddenFiles]
+			)
+			for fileURL in contents.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+				if fileURL.lastPathComponent == "__MACOSX" { continue }
+				switch fileURL.pathExtension.lowercased() {
+				case "dylib", "deb", "zip":
+					if !fileURL.hasDirectoryPath { found.append(fileURL) }
+				case "framework", "bundle", "appex":
+					if fileURL.hasDirectoryPath { found.append(fileURL) }
+				default:
+					if fileURL.hasDirectoryPath {
+						try collect(in: fileURL)
+					}
+				}
+			}
+		}
+		try collect(in: uniqueSubDir)
+
+		guard !found.isEmpty else {
+			throw TweakHandlerError.noInjectableContent(sourceName)
+		}
+		_log("解壓結果（\(sourceName)）：辨識到 \(found.count) 個可注入項目（\(found.map { $0.lastPathComponent }.joined(separator: "、"))）")
+
+		for fileURL in found {
+			try await _handleInjectionFile(
+				at: fileURL,
+				sourceName: "\(sourceName)／\(fileURL.lastPathComponent)",
+				isInternalElleKit: false,
+				baseTmpDir: baseTmpDir,
+				depth: depth + 1
+			)
+		}
+	}
+
+	// .appex 複製到 PlugIns/，執行檔設 755；不需 load command，系統會載入擴充功能
+	private func _handleAppex(at url: URL, sourceName: String) async throws {
+		let plugInsURL = _app.appendingPathComponent("PlugIns")
+		try _fileManager.createDirectoryIfNeeded(at: plugInsURL)
+		let destinationURL = plugInsURL.appendingPathComponent(url.lastPathComponent)
+
+		try _copyReplacing(from: url, to: destinationURL)
+		_log("複製：\(url.lastPathComponent) → PlugIns/（來源：\(sourceName)）")
+
+		guard
+			let appexExecutable = Bundle(url: destinationURL)?.executableURL
+		else {
+			throw TweakHandlerError.missingFile("\(url.lastPathComponent) 的執行檔")
+		}
+
+		try _setExecutablePermissions(at: appexExecutable)
+		_log("權限：\(url.lastPathComponent)/\(appexExecutable.lastPathComponent) 已設 755")
+
+		let info = try _parseMachO(at: appexExecutable)
+		_log("檢查：\(url.lastPathComponent) 執行檔 Mach-O header 可解析（\(info.sliceCount) 個切片）")
+		try _fixSubstratePathIfNeeded(at: appexExecutable, loadPaths: info.loadPaths, displayName: url.lastPathComponent)
+
+		_injectedAppex.removeAll { $0.lastPathComponent == destinationURL.lastPathComponent }
+		_injectedAppex.append(destinationURL)
+	}
 
 	// dylib 直接注入主程式：放 Frameworks/，主執行檔加 load command（固定行為）
 	private func _handleDylib(at url: URL, sourceName: String) async throws {
@@ -216,6 +377,12 @@ class TweakHandler {
 		if Self._isZXFileName(name) && !_isZXAllowed {
 			_log("略過：\(name) 是 zxPluginsInject，非 Instagram／RyukGram 情境且非使用者自備，依預設不注入")
 			return
+		}
+
+		// 插件覆蓋更新：同名 dylib 本次簽名重複出現，後者覆蓋前者（檔案覆寫、紀錄去重）
+		let isOverwriteUpdate = _allInjectedDylibNames.contains(name)
+		if isOverwriteUpdate {
+			_log("插件覆蓋更新：\(name) 本次簽名已注入過，以後加入的版本覆蓋先前的")
 		}
 
 		let frameworksURL = _app.appendingPathComponent("Frameworks")
@@ -234,16 +401,55 @@ class TweakHandler {
 
 		try _fixSubstratePathIfNeeded(at: destinationURL, loadPaths: dylibInfo.loadPaths, displayName: name)
 
-		let loadPath = "@executable_path/Frameworks/\(name)"
-		try _injectLoadCommand(loadPath, intoMainExecutableFor: name)
-		_injectedLoads.append(_InjectedLoad(loadPath: loadPath, fileURL: destinationURL, displayName: name))
-		_injectedDylibNames.append(name)
-		if Self._isZXFileName(name) {
+		if !_allInjectedDylibNames.contains(name) {
+			_allInjectedDylibNames.append(name)
+		}
+		if Self._isZXFileName(name) && !_zxDylibNames.contains(name) {
 			_zxDylibNames.append(name)
+		}
+
+		// deb filter plist 配對：Filter.Bundles 配到擴充功能 bundle ID 且沒配到
+		// 主 App 時，只注入該擴充功能（MobileSubstrate 語意）；配到主 App、
+		// 無 filter、或完全沒配到任何目標時走主程式（沒配到會記錄提醒）
+		let loadPath = "@executable_path/Frameworks/\(name)"
+		if let filterBundleIDs = _filterBundleIDs[name.lowercased()], !filterBundleIDs.isEmpty {
+			let mainBundleID = Bundle(url: _app)?.bundleIdentifier ?? ""
+			let matchedExtensions = _discoverAppExtensions().filter { extensionURL in
+				guard let extensionBundleID = Bundle(url: extensionURL)?.bundleIdentifier else { return false }
+				return filterBundleIDs.contains(extensionBundleID)
+			}
+			let matchesMain = filterBundleIDs.contains(mainBundleID)
+
+			if !matchedExtensions.isEmpty {
+				_log("filter 配對：\(name) 的 Filter.Bundles 配到擴充功能 \(matchedExtensions.map { $0.lastPathComponent }.joined(separator: "、"))，將注入該擴充功能")
+				_filterExtensionInjections.removeAll { $0.dylibName == name }
+				_filterExtensionInjections.append((dylibName: name, bundleIDs: filterBundleIDs))
+			}
+			if matchesMain {
+				_log("filter 配對：\(name) 的 Filter.Bundles 配到主 App（\(mainBundleID)），注入主程式")
+			} else if matchedExtensions.isEmpty {
+				_log("filter 配對：\(name) 的 Filter.Bundles（\(filterBundleIDs.joined(separator: "、"))）沒配到主 App 也沒配到任何擴充功能，仍注入主程式")
+			}
+
+			if !matchedExtensions.isEmpty && !matchesMain {
+				_injectedStandaloneFiles.removeAll { $0.displayName == name }
+				_injectedStandaloneFiles.append(_InjectedLoad(loadPath: loadPath, fileURL: destinationURL, displayName: name))
+				_log("注入：\(name) 依 filter 只注入擴充功能，不加主執行檔 load command")
+				return
+			}
+		}
+
+		try _injectLoadCommand(loadPath, intoMainExecutableFor: name)
+		_injectedLoads.removeAll { $0.loadPath == loadPath }
+		_injectedLoads.append(_InjectedLoad(loadPath: loadPath, fileURL: destinationURL, displayName: name))
+		_injectedStandaloneFiles.removeAll { $0.displayName == name }
+		if !_injectedDylibNames.contains(name) {
+			_injectedDylibNames.append(name)
 		}
 	}
 
-	// framework 只給內建 ElleKit 用（CydiaSubstrate.framework）
+	// framework 直接注入主程式：使用者選的、injectDebFrameworks 開啟時 deb 內的，
+	// 以及內建 ElleKit（CydiaSubstrate.framework）都走這裡
 	private func _handleFramework(at url: URL, sourceName: String) async throws {
 		let frameworksURL = _app.appendingPathComponent("Frameworks")
 		try _fileManager.createDirectoryIfNeeded(at: frameworksURL)
@@ -266,7 +472,10 @@ class TweakHandler {
 
 		let loadPath = "@executable_path/Frameworks/\(url.lastPathComponent)/\(frameworkExecutable.lastPathComponent)"
 		try _injectLoadCommand(loadPath, intoMainExecutableFor: url.lastPathComponent)
+		_injectedLoads.removeAll { $0.loadPath == loadPath }
 		_injectedLoads.append(_InjectedLoad(loadPath: loadPath, fileURL: frameworkExecutable, displayName: url.lastPathComponent))
+		_injectedFrameworks.removeAll { $0.lastPathComponent == destinationURL.lastPathComponent }
+		_injectedFrameworks.append(destinationURL)
 	}
 
 	// .bundle 放 App 根目錄，不需 load command；內部執行檔設 755
@@ -285,6 +494,7 @@ class TweakHandler {
 			_log("權限：\(url.lastPathComponent)/\(executable.lastPathComponent) 已設 755")
 		}
 
+		_injectedBundles.removeAll { $0.lastPathComponent == destinationURL.lastPathComponent }
 		_injectedBundles.append(destinationURL)
 	}
 
@@ -308,21 +518,27 @@ class TweakHandler {
 
 	// tweak 硬連結舊 Substrate 絕對路徑時，原地把該路徑字串改成 @rpath；
 	// 沒有硬連結就不碰 tweak 本體（保持 byte identical，不做重寫後處理）
-	private func _fixSubstratePathIfNeeded(at url: URL, loadPaths: [String], displayName: String) throws {
-		let oldPath = "/Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate"
-		guard loadPaths.contains(oldPath) else { return }
+	/// 舊 Substrate 絕對路徑（rootful 與 rootless 兩種）與重寫目標
+	private static let _oldSubstratePaths = [
+		"/Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate",
+		"/var/jb/Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate"
+	]
+	private static let _newSubstratePath = "@rpath/CydiaSubstrate.framework/CydiaSubstrate"
 
-		_ = Zsign.changeDylibPath(
-			appExecutable: url.path,
-			for: oldPath,
-			with: "@rpath/CydiaSubstrate.framework/CydiaSubstrate"
-		)
-		_log("相依路徑：\(displayName) 硬連結舊 Substrate 路徑，已原地改為 @rpath（非 Mach-O 重寫）")
+	private func _fixSubstratePathIfNeeded(at url: URL, loadPaths: [String], displayName: String) throws {
+		for oldPath in Self._oldSubstratePaths where loadPaths.contains(oldPath) {
+			_ = Zsign.changeDylibPath(
+				appExecutable: url.path,
+				for: oldPath,
+				with: Self._newSubstratePath
+			)
+			_log("相依路徑：\(displayName) 硬連結舊 Substrate 路徑（\(oldPath)），已原地改為 @rpath（非 Mach-O 重寫）")
+		}
 	}
 
 	private func _copyReplacing(from sourceURL: URL, to destinationURL: URL) throws {
 		if _fileManager.fileExists(atPath: destinationURL.path) {
-			_log("覆寫：App 內已有 \(destinationURL.lastPathComponent)，以本次檔案取代")
+			_log("覆蓋更新：App 內已有 \(destinationURL.lastPathComponent)，以本次檔案取代（同名插件覆蓋更新）")
 			try _fileManager.removeItem(at: destinationURL)
 		}
 		// 用複製不用移動：使用者選的注入檔案要留著，下次簽名還能再用
@@ -379,7 +595,7 @@ class TweakHandler {
 		return Self._machOMagics.contains([UInt8](magic))
 	}
 
-	// MARK: - deb 萃取（只取 dylib＋.bundle）
+	// MARK: - deb 萃取（預設只取 dylib＋.bundle；injectDebFrameworks 開啟才含 framework）
 
 	private func _handleDeb(at url: URL, baseTmpDir: URL, isInternalElleKit: Bool) async throws {
 		let uniqueSubDir = baseTmpDir.appendingPathComponent(UUID().uuidString)
@@ -413,7 +629,8 @@ class TweakHandler {
 		}
 	}
 
-	// 從解開的 deb 目錄只挑 tweak .dylib 與 .bundle，其餘不進 App
+	// 從解開的 deb 目錄挑 tweak .dylib 與 .bundle（framework 依進階選項），其餘不進 App；
+	// DynamicLibraries 的 filter .plist 不進 App，但解析 Filter.Bundles 做配對記錄
 	private func _handleDirectories(at debDirectories: [_DebDirectory]) async throws {
 		let dynamicLibrariesPaths = [
 			"Library/MobileSubstrate/DynamicLibraries/",
@@ -464,8 +681,11 @@ class TweakHandler {
 						addItem(fileURL)
 					case "bundle" where fileURL.hasDirectoryPath:
 						addItem(fileURL)
+					case "plist":
+						// filter plist 不進 App；解析 Filter.Bundles 與同名 dylib 配對，
+						// 簽名時依配對決定注入主程式或擴充功能
+						_recordFilterPlist(at: fileURL, sourceName: deb.sourceName)
 					default:
-						// filter .plist 等檔案：直接注入主程式不需要，不進 App
 						skippedOtherCount += 1
 					}
 				}
@@ -485,7 +705,7 @@ class TweakHandler {
 				guard _fileManager.fileExists(atPath: directoryURL.path) else { continue }
 
 				for frameworkURL in try _locateFrameworkDirectories(in: directoryURL) {
-					if deb.isInternalElleKit {
+					if deb.isInternalElleKit || _options.injectDebFrameworks {
 						addItem(frameworkURL)
 					} else {
 						skippedFrameworks.append(frameworkURL.lastPathComponent)
@@ -496,9 +716,9 @@ class TweakHandler {
 			let dylibNames = items.filter { $0.url.pathExtension.lowercased() == "dylib" }.map { $0.url.lastPathComponent }
 			let bundleNames = items.filter { $0.url.pathExtension.lowercased() == "bundle" }.map { $0.url.lastPathComponent }
 			let frameworkNames = items.filter { $0.url.pathExtension.lowercased() == "framework" }.map { $0.url.lastPathComponent }
-			_log("萃取結果（\(deb.sourceName)）：dylib \(dylibNames.count) 個\(dylibNames.isEmpty ? "" : "（\(dylibNames.joined(separator: "、"))）")、.bundle \(bundleNames.count) 個\(bundleNames.isEmpty ? "" : "（\(bundleNames.joined(separator: "、"))）")\(frameworkNames.isEmpty ? "" : "、內建 framework \(frameworkNames.joined(separator: "、"))")")
+			_log("萃取結果（\(deb.sourceName)）：dylib \(dylibNames.count) 個\(dylibNames.isEmpty ? "" : "（\(dylibNames.joined(separator: "、"))）")、.bundle \(bundleNames.count) 個\(bundleNames.isEmpty ? "" : "（\(bundleNames.joined(separator: "、"))）")\(frameworkNames.isEmpty ? "" : "、framework \(frameworkNames.joined(separator: "、"))")")
 			if !skippedFrameworks.isEmpty {
-				_log("萃取：依預設略過 deb 內 .framework（只注入 dylib＋.bundle）：\(skippedFrameworks.joined(separator: "、"))")
+				_log("萃取：依預設略過 deb 內 .framework（只注入 dylib＋.bundle；進階開啟 injectDebFrameworks 才注入）：\(skippedFrameworks.joined(separator: "、"))")
 			}
 			if skippedOtherCount > 0 {
 				_log("萃取：略過 deb 內其他檔案 \(skippedOtherCount) 個（不放入 App）")
@@ -510,6 +730,31 @@ class TweakHandler {
 
 			_extractedItems.append(contentsOf: items)
 		}
+	}
+
+	// 解析 MobileSubstrate filter plist：{ Filter: { Bundles: [bundleID, ...] } }，
+	// 與同名 dylib（<name>.plist <-> <name>.dylib）配對記錄
+	private func _recordFilterPlist(at url: URL, sourceName: String) {
+		let dylibName = url.deletingPathExtension().lastPathComponent + ".dylib"
+
+		guard
+			let data = try? Data(contentsOf: url),
+			let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil),
+			let root = plist as? [String: Any],
+			let filter = root["Filter"] as? [String: Any]
+		else {
+			_log("filter 配對：\(url.lastPathComponent) 不是可解析的 filter plist，略過（\(dylibName) 走主程式）")
+			return
+		}
+
+		let bundles = (filter["Bundles"] as? [String]) ?? []
+		if bundles.isEmpty {
+			_log("filter 配對：\(dylibName) 的 filter 沒有 Filter.Bundles（可能用 Classes／Executables 配對，簽名注入不支援），走主程式")
+			return
+		}
+
+		_filterBundleIDs[dylibName.lowercased()] = bundles
+		_log("filter 配對：\(dylibName) -> \(bundles.joined(separator: "、"))（來源：\(sourceName)）")
 	}
 
 	private func _isSymlink(_ url: URL) -> Bool {
@@ -548,18 +793,63 @@ class TweakHandler {
 		return extensions
 	}
 
+	// extensionTargets 非空時只保留名單內的擴充功能（比對 appex 名稱、
+	// 去掉 .appex 的名稱或 bundle ID，不分大小寫）
+	private func _filteredExtensions(_ extensions: [URL], reason: String) -> [URL] {
+		let targets = _options.extensionTargets
+			.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+			.filter { !$0.isEmpty }
+		guard !targets.isEmpty else { return extensions }
+
+		let kept = extensions.filter { extensionURL in
+			let candidates = [
+				extensionURL.lastPathComponent.lowercased(),
+				extensionURL.deletingPathExtension().lastPathComponent.lowercased(),
+				(Bundle(url: extensionURL)?.bundleIdentifier ?? "").lowercased()
+			]
+			return candidates.contains { targets.contains($0) }
+		}
+		let excluded = extensions.filter { !kept.contains($0) }
+		if !excluded.isEmpty {
+			_log("擴充功能注入（\(reason)）：extensionTargets 名單外略過 \(excluded.map { $0.lastPathComponent }.joined(separator: "、"))")
+		}
+		return kept
+	}
+
 	private func _injectIntoAllExtensions(dylibNames: [String], reason: String) {
-		let extensions = _discoverAppExtensions()
+		let extensions = _filteredExtensions(_discoverAppExtensions(), reason: reason)
 
 		guard !extensions.isEmpty else {
-			_log("擴充功能注入（\(reason)）：App 沒有擴充功能，略過")
+			_log("擴充功能注入（\(reason)）：沒有符合的擴充功能，略過")
 			return
 		}
 
-		_log("擴充功能注入（\(reason)）：找到 \(extensions.count) 個擴充功能")
+		_log("擴充功能注入（\(reason)）：注入 \(extensions.count) 個擴充功能（\(extensions.map { $0.lastPathComponent }.joined(separator: "、"))）")
 		for extensionURL in extensions {
 			for dylibName in dylibNames {
 				_injectIntoExtension(extensionURL: extensionURL, dylibName: dylibName)
+			}
+		}
+	}
+
+	// deb filter plist 配對：把 dylib 注入 bundle ID 配到的擴充功能
+	// （仍尊重 extensionTargets 名單）
+	private func _injectFilterMatchedExtensions() {
+		guard !_filterExtensionInjections.isEmpty else { return }
+
+		let extensions = _filteredExtensions(_discoverAppExtensions(), reason: "filter 配對")
+		for injection in _filterExtensionInjections {
+			let matched = extensions.filter { extensionURL in
+				guard let bundleID = Bundle(url: extensionURL)?.bundleIdentifier else { return false }
+				return injection.bundleIDs.contains(bundleID)
+			}
+			if matched.isEmpty {
+				_log("filter 配對：\(injection.dylibName) 配到的擴充功能不在注入名單或 App 內找不到，未注入擴充功能")
+				continue
+			}
+			for extensionURL in matched {
+				_log("filter 配對：\(injection.dylibName) 注入擴充功能 \(extensionURL.lastPathComponent)")
+				_injectIntoExtension(extensionURL: extensionURL, dylibName: injection.dylibName)
 			}
 		}
 	}
@@ -597,6 +887,226 @@ class TweakHandler {
 		}
 	}
 
+	// MARK: - 結合功能（依賴框架／依賴編輯／清理／rpath）
+
+	// 依賴框架注入：把本次注入 dylib 的 load command 加到指定 framework 執行檔。
+	// 路徑選擇：framework 執行檔在 Frameworks/<Name>.framework/<Name>，dylib 在
+	// Frameworks/<dylib>，兩者相對位置固定，用 @loader_path/../<dylib> 最正確
+	// （@loader_path 是載入者所在目錄，不受主程式／擴充功能 process 影響；
+	// @executable_path 在擴充功能 process 會指向 appex 目錄而失效）。
+	// 目標是 Frameworks/ 下的單一 dylib 檔時用 @loader_path/<dylib>。
+	private func _injectIntoDependencyFrameworks() throws {
+		let targets = _options.dependencyFrameworkTargets
+			.map { $0.trimmingCharacters(in: .whitespaces) }
+			.filter { !$0.isEmpty }
+		guard !targets.isEmpty else { return }
+		guard !_allInjectedDylibNames.isEmpty else {
+			_log("依賴框架注入：本次沒有注入 dylib，略過（目標：\(targets.joined(separator: "、"))）")
+			return
+		}
+
+		let frameworksURL = _app.appendingPathComponent("Frameworks")
+		for target in targets {
+			let frameworkURL = frameworksURL.appendingPathComponent(
+				target.lowercased().hasSuffix(".framework") ? target : "\(target).framework"
+			)
+			let plainFileURL = frameworksURL.appendingPathComponent(target)
+
+			let targetExecutableURL: URL
+			let loadPathPrefix: String
+			if _fileManager.fileExists(atPath: frameworkURL.path),
+			   let executable = Bundle(url: frameworkURL)?.executableURL {
+				targetExecutableURL = executable
+				loadPathPrefix = "@loader_path/../"
+			} else if _fileManager.fileExists(atPath: plainFileURL.path), !plainFileURL.hasDirectoryPath {
+				targetExecutableURL = plainFileURL
+				loadPathPrefix = "@loader_path/"
+			} else {
+				_log("提醒：依賴框架注入找不到目標 \(target)（Frameworks/ 內沒有 \(frameworkURL.lastPathComponent) 或同名檔案），略過")
+				continue
+			}
+
+			for dylibName in _allInjectedDylibNames {
+				if dylibName == targetExecutableURL.lastPathComponent {
+					_log("依賴框架注入：略過 \(dylibName) 注入自己（目標 \(target)）")
+					continue
+				}
+				let loadPath = "\(loadPathPrefix)\(dylibName)"
+				let existing = try _parseMachO(at: targetExecutableURL)
+				if existing.loadPaths.contains(loadPath) {
+					_log("依賴框架注入：\(target) 已有 \(dylibName) 的 load command，跳過")
+					continue
+				}
+				guard Zsign.injectDyLib(appExecutable: targetExecutableURL.path, with: loadPath) else {
+					throw TweakHandlerError.injectionFailed("\(dylibName) -> 依賴框架 \(target)")
+				}
+				_log("依賴框架注入：\(dylibName) 已加入 \(target) 執行檔 load command（\(loadPath)）")
+				_dependencyLoads.removeAll {
+					$0.targetExecutableURL == targetExecutableURL && $0.loadPath == loadPath
+				}
+				_dependencyLoads.append(_DependencyLoad(
+					targetExecutableURL: targetExecutableURL,
+					loadPath: loadPath,
+					displayName: "\(target) <- \(dylibName)"
+				))
+			}
+		}
+	}
+
+	// 依賴編輯：主執行檔路徑改寫（dependencyPathEdits）、新增 load path
+	// （dependencyAdditions）、全域舊 Substrate 路徑重寫（substrateRewriteAll）
+	private func _applyDependencyEdits() throws {
+		guard let appExecutable = Bundle(url: _app)?.executableURL else {
+			throw TweakHandlerError.missingFile("App 主執行檔")
+		}
+
+		for (oldPath, newPath) in _options.dependencyPathEdits.sorted(by: { $0.key < $1.key }) {
+			let current = try _parseMachO(at: appExecutable)
+			guard current.loadPaths.contains(oldPath) else {
+				_log("提醒：依賴路徑編輯找不到主執行檔 load path \(oldPath)，略過（未改成 \(newPath)）")
+				continue
+			}
+			guard Zsign.changeDylibPath(appExecutable: appExecutable.path, for: oldPath, with: newPath) else {
+				throw TweakHandlerError.injectionFailed("依賴路徑編輯 \(oldPath) -> \(newPath)（新路徑可能比舊路徑長，原地改寫放不下）")
+			}
+			_log("依賴路徑編輯：主執行檔 \(oldPath) -> \(newPath)")
+		}
+
+		for loadPath in _options.dependencyAdditions {
+			let trimmed = loadPath.trimmingCharacters(in: .whitespaces)
+			guard !trimmed.isEmpty else { continue }
+			let current = try _parseMachO(at: appExecutable)
+			if current.loadPaths.contains(trimmed) {
+				_log("依賴新增：主執行檔已有 load path \(trimmed)，跳過")
+				continue
+			}
+			guard Zsign.injectDyLib(appExecutable: appExecutable.path, with: trimmed) else {
+				throw TweakHandlerError.injectionFailed("依賴新增 \(trimmed)")
+			}
+			_log("依賴新增：主執行檔已加入 load path \(trimmed)")
+		}
+
+		if _options.substrateRewriteAll {
+			_rewriteSubstratePathsEverywhere(mainExecutable: appExecutable)
+		}
+	}
+
+	// 全域重寫舊 Substrate 路徑：主執行檔＋本次注入檔＋App Frameworks/ 內
+	// 所有 framework 執行檔與 dylib；解析失敗的既有檔案只提醒不擋簽名
+	private func _rewriteSubstratePathsEverywhere(mainExecutable: URL) {
+		var candidates: [(url: URL, displayName: String)] = [
+			(mainExecutable, "主執行檔")
+		]
+		for load in _injectedLoads + _injectedStandaloneFiles {
+			candidates.append((load.fileURL, load.displayName))
+		}
+		for appexURL in _injectedAppex {
+			if let executable = Bundle(url: appexURL)?.executableURL {
+				candidates.append((executable, appexURL.lastPathComponent))
+			}
+		}
+
+		let frameworksURL = _app.appendingPathComponent("Frameworks")
+		if let contents = try? _fileManager.contentsOfDirectory(
+			at: frameworksURL,
+			includingPropertiesForKeys: nil,
+			options: [.skipsHiddenFiles]
+		) {
+			for fileURL in contents {
+				if fileURL.pathExtension.lowercased() == "framework", fileURL.hasDirectoryPath,
+				   let executable = Bundle(url: fileURL)?.executableURL {
+					candidates.append((executable, fileURL.lastPathComponent))
+				} else if fileURL.pathExtension.lowercased() == "dylib", !fileURL.hasDirectoryPath {
+					candidates.append((fileURL, fileURL.lastPathComponent))
+				}
+			}
+		}
+
+		var seenPaths: Set<String> = []
+		var rewrittenCount = 0
+		for candidate in candidates where !seenPaths.contains(candidate.url.path) {
+			seenPaths.insert(candidate.url.path)
+			guard let info = try? _parseMachO(at: candidate.url) else {
+				_log("提醒：全域 Substrate 重寫略過 \(candidate.displayName)，Mach-O 無法解析")
+				continue
+			}
+			for oldPath in Self._oldSubstratePaths where info.loadPaths.contains(oldPath) {
+				if Zsign.changeDylibPath(
+					appExecutable: candidate.url.path,
+					for: oldPath,
+					with: Self._newSubstratePath
+				) {
+					rewrittenCount += 1
+					_log("全域 Substrate 重寫：\(candidate.displayName) 的 \(oldPath) -> \(Self._newSubstratePath)")
+				} else {
+					_log("提醒：全域 Substrate 重寫 \(candidate.displayName) 失敗（\(oldPath)）")
+				}
+			}
+		}
+		_log("全域 Substrate 重寫：完成，共重寫 \(rewrittenCount) 處")
+	}
+
+	// 清理根目錄與 Frameworks/ 同名重複的 dylib 殘留；
+	// 主執行檔仍以 @executable_path/<name> 引用根目錄那份時保留並提醒
+	private func _cleanupRootDylibs() {
+		guard _options.cleanupRootDylibs else { return }
+
+		let frameworksURL = _app.appendingPathComponent("Frameworks")
+		guard let rootContents = try? _fileManager.contentsOfDirectory(
+			at: _app,
+			includingPropertiesForKeys: nil,
+			options: [.skipsHiddenFiles]
+		) else {
+			return
+		}
+
+		let mainLoadPaths = (Bundle(url: _app)?.executableURL)
+			.flatMap { try? _parseMachO(at: $0) }?.loadPaths ?? []
+
+		for fileURL in rootContents
+		where fileURL.pathExtension.lowercased() == "dylib" && !fileURL.hasDirectoryPath {
+			let name = fileURL.lastPathComponent
+			let frameworksCopy = frameworksURL.appendingPathComponent(name)
+			guard _fileManager.fileExists(atPath: frameworksCopy.path) else { continue }
+
+			if mainLoadPaths.contains("@executable_path/\(name)") {
+				_log("提醒：根目錄 \(name) 與 Frameworks/ 重複，但主執行檔 load command 仍指向根目錄那份，保留不刪")
+				continue
+			}
+			do {
+				try _fileManager.removeItem(at: fileURL)
+				_log("清理：刪除 App 根目錄與 Frameworks/ 重複的 \(name) 殘留")
+			} catch {
+				_log("提醒：清理根目錄 \(name) 失敗：\(error.localizedDescription)")
+			}
+		}
+	}
+
+	// rpath 檢查：列出主執行檔 LC_RPATH；缺 @executable_path/Frameworks 時警告。
+	// zsign 沒有新增 rpath 的 API，無法自動補上，不假裝已處理——
+	// 本次注入的 load command 用 @executable_path，不受影響；
+	// 受影響的是 tweak 以 @rpath 相依其他檔案的情況。
+	private func _checkRpath() {
+		guard _options.ensureRpath else { return }
+		guard let appExecutable = Bundle(url: _app)?.executableURL,
+			  let info = try? _parseMachO(at: appExecutable) else {
+			_log("提醒：rpath 檢查無法解析主執行檔，略過")
+			return
+		}
+
+		if info.rpaths.isEmpty {
+			_log("rpath 檢查：主執行檔沒有任何 LC_RPATH")
+		} else {
+			_log("rpath 檢查：主執行檔 LC_RPATH 共 \(info.rpaths.count) 個（\(info.rpaths.joined(separator: "、"))）")
+		}
+
+		if info.rpaths.contains("@executable_path/Frameworks") {
+			_log("rpath 檢查：已有 @executable_path/Frameworks，正常")
+		} else {
+			_log("警告：主執行檔 rpath 缺 @executable_path/Frameworks；zsign 無新增 rpath 的 API，無法自動補上（本次注入用 @executable_path 不受影響，tweak 以 @rpath 相依其他檔案時可能找不到）")
+		}
+	}
+
 	// MARK: - 完整性檢查（唯讀，不改任何檔案）
 
 	/// 驗證主執行檔 header 可解析、注入的 load command 與檔案都存在、權限 755。
@@ -610,6 +1120,7 @@ class TweakHandler {
 
 		let mainInfo = try _parseMachO(at: appExecutable)
 		_log("完整性檢查（\(stage)）：主執行檔 header 可解析（\(mainInfo.sliceCount) 個切片、\(mainInfo.loadCommandCount) 個 load command）")
+		_log("完整性檢查（\(stage)）：主執行檔 LC_RPATH \(mainInfo.rpaths.isEmpty ? "無" : mainInfo.rpaths.joined(separator: "、"))")
 
 		for load in _injectedLoads {
 			guard _fileManager.fileExists(atPath: load.fileURL.path) else {
@@ -632,6 +1143,62 @@ class TweakHandler {
 				throw TweakHandlerError.integrityCheckFailed("\(bundleURL.lastPathComponent) 不存在於 App 內")
 			}
 			_log("完整性檢查（\(stage)）：✓ \(bundleURL.lastPathComponent) 存在")
+		}
+
+		// framework 注入檔案存在＋執行檔 755
+		for frameworkURL in _injectedFrameworks {
+			guard _fileManager.fileExists(atPath: frameworkURL.path) else {
+				throw TweakHandlerError.integrityCheckFailed("\(frameworkURL.lastPathComponent) 不存在於 Frameworks/ 內")
+			}
+			guard let executable = Bundle(url: frameworkURL)?.executableURL,
+				  _fileManager.fileExists(atPath: executable.path) else {
+				throw TweakHandlerError.integrityCheckFailed("\(frameworkURL.lastPathComponent) 的執行檔不存在")
+			}
+			_ = try _parseMachO(at: executable)
+			let permissions = (try? _fileManager.attributesOfItem(atPath: executable.path))?[.posixPermissions] as? NSNumber
+			guard let permissions, permissions.intValue & 0o777 == 0o755 else {
+				throw TweakHandlerError.integrityCheckFailed("\(frameworkURL.lastPathComponent) 執行檔權限不是 755")
+			}
+			_log("完整性檢查（\(stage)）：✓ \(frameworkURL.lastPathComponent) 存在、執行檔權限 755")
+		}
+
+		// appex 注入檔案存在（PlugIns/）＋執行檔 755
+		for appexURL in _injectedAppex {
+			guard _fileManager.fileExists(atPath: appexURL.path) else {
+				throw TweakHandlerError.integrityCheckFailed("\(appexURL.lastPathComponent) 不存在於 PlugIns/ 內")
+			}
+			guard let executable = Bundle(url: appexURL)?.executableURL,
+				  _fileManager.fileExists(atPath: executable.path) else {
+				throw TweakHandlerError.integrityCheckFailed("\(appexURL.lastPathComponent) 的執行檔不存在")
+			}
+			_ = try _parseMachO(at: executable)
+			let permissions = (try? _fileManager.attributesOfItem(atPath: executable.path))?[.posixPermissions] as? NSNumber
+			guard let permissions, permissions.intValue & 0o777 == 0o755 else {
+				throw TweakHandlerError.integrityCheckFailed("\(appexURL.lastPathComponent) 執行檔權限不是 755")
+			}
+			_log("完整性檢查（\(stage)）：✓ \(appexURL.lastPathComponent) 存在於 PlugIns/、執行檔權限 755")
+		}
+
+		// 只注入擴充功能的 dylib（filter 配對）：驗存在＋755，不要求主執行檔 load command
+		for load in _injectedStandaloneFiles {
+			guard _fileManager.fileExists(atPath: load.fileURL.path) else {
+				throw TweakHandlerError.integrityCheckFailed("\(load.displayName) 不存在於 App 內")
+			}
+			_ = try _parseMachO(at: load.fileURL)
+			let permissions = (try? _fileManager.attributesOfItem(atPath: load.fileURL.path))?[.posixPermissions] as? NSNumber
+			guard let permissions, permissions.intValue & 0o777 == 0o755 else {
+				throw TweakHandlerError.integrityCheckFailed("\(load.displayName) 權限不是 755")
+			}
+			_log("完整性檢查（\(stage)）：✓ \(load.displayName) 存在、權限 755（只注入擴充功能）")
+		}
+
+		// 依賴框架注入：load command 確實加進目標 framework 執行檔
+		for dependency in _dependencyLoads {
+			let targetInfo = try _parseMachO(at: dependency.targetExecutableURL)
+			guard targetInfo.loadPaths.contains(dependency.loadPath) else {
+				throw TweakHandlerError.integrityCheckFailed("依賴框架注入 \(dependency.displayName) 的 load command 不存在（\(dependency.loadPath)）")
+			}
+			_log("完整性檢查（\(stage)）：✓ 依賴框架注入 \(dependency.displayName) load command 已連結")
 		}
 
 		// 主執行檔既有的 @executable_path 連結指向不存在的檔案：不是本次注入造成，
@@ -718,6 +1285,7 @@ extension TweakHandler {
 		var sliceCount: Int
 		var loadCommandCount: Int
 		var loadPaths: [String]
+		var rpaths: [String]
 	}
 
 	// thin（32/64、大小端）＋fat（32/64、大小端）的 magic bytes
@@ -817,7 +1385,7 @@ extension TweakHandler {
 			0x23        // LC_LOAD_UPWARD_DYLIB
 		]
 
-		var info = _MachOInfo(sliceCount: 0, loadCommandCount: 0, loadPaths: [])
+		var info = _MachOInfo(sliceCount: 0, loadCommandCount: 0, loadPaths: [], rpaths: [])
 
 		for sliceOffset in sliceOffsets {
 			let sliceMagic = try readBytes(at: sliceOffset, count: 4)
@@ -871,6 +1439,22 @@ extension TweakHandler {
 							info.loadPaths.append(path)
 						}
 					}
+				} else if command == 0x8000_001C {
+					// LC_RPATH：rpath_command { cmd, cmdsize, path offset }，共 12 bytes header
+					guard commandSize >= 12 else {
+						throw TweakHandlerError.machOUnreadable("\(displayName)：LC_RPATH 太短")
+					}
+					let pathOffset = Int(u32(commands, at: cursor + 8, bigEndian: bigEndian))
+					guard pathOffset >= 0, pathOffset < commandSize else {
+						throw TweakHandlerError.machOUnreadable("\(displayName)：LC_RPATH 路徑偏移異常")
+					}
+					let pathBytes = commands[(cursor + pathOffset)..<(cursor + commandSize)]
+						.prefix { $0 != 0 }
+					if let path = String(bytes: Array(pathBytes), encoding: .utf8), !path.isEmpty {
+						if !info.rpaths.contains(path) {
+							info.rpaths.append(path)
+						}
+					}
 				}
 
 				cursor += commandSize
@@ -895,7 +1479,7 @@ enum TweakHandlerError: Error, LocalizedError {
 	case decompressionFailed(String)
 	case missingFile(String)
 	case noAccess
-	/// deb 內找不到可注入的 dylib／.bundle
+	/// deb／zip 內找不到可注入的 dylib／.bundle／.framework／.appex
 	case noInjectableContent(String)
 	/// zsign 加 load command 失敗
 	case injectionFailed(String)
@@ -919,7 +1503,7 @@ extension TweakHandlerError {
 		case .noAccess:
 			return "無法存取注入檔案"
 		case .noInjectableContent(let name):
-			return "\(name) 內沒有可注入的 dylib 或 .bundle"
+			return "\(name) 內沒有可注入的 dylib、.bundle、.framework 或 .appex"
 		case .injectionFailed(let name):
 			return "無法把 \(name) 加入主執行檔 load command"
 		case .integrityCheckFailed(let reason):

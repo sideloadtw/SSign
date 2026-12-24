@@ -7,38 +7,40 @@
 
 import SwiftUI
 import NimbleViews
+import Zip
 
 // MARK: - View
+/// SSign: 注入頁。預設行為固定、不用選注入方式；進階選項收在「進階注入選項」裡，
+/// 不改就是正確的預設行為。
 struct SigningTweaksView: View {
-	@State private var _isAddingPresenting = false
-	
+	var app: AppInfoPresentable
 	@Binding var options: Options
-	
+
+	@State private var _isAddingPresenting = false
+	@State private var _isImportingPackage = false
+	@State private var _advancedExpanded = false
+	@State private var _notice: String? = nil
+	@State private var _isExporting = false
+
+	// App 內容清單（onAppear 時讀取）
+	@State private var _extensionNames: [String] = []
+	@State private var _frameworkNames: [String] = []
+	@State private var _extractables: [URL] = []
+
+	@State private var _didAutoAttachDeb = false
+
+	/// 支援的注入檔案副檔名
+	private static let _supportedExtensions: Set<String> = [
+		"dylib", "deb", "framework", "bundle", "appex", "zip"
+	]
+
 	// MARK: Body
 	var body: some View {
-		NBList(.localized("Tweaks")) {
-			// SSign: 注入方式固定為預設正確行為，不提供路徑／資料夾選擇
-			NBSection("注入") {
-				Toggle(isOn: $options.injectIntoExtensions) {
-					Label("同時注入擴充功能", systemImage: "syringe")
-				}
-			} footer: {
-				Text("預設注入行為（固定，不需選擇）：選 .deb 只萃取 tweak dylib 與 .bundle 注入，deb 內其他檔案不會放入 App；dylib 直接注入主程式（放 Frameworks 資料夾並加入主執行檔 load command）。zxPluginsInject 僅用於 Instagram／RyukGram 或你自備該檔案時，一般注入不使用。注入後不做額外 Mach-O 重寫後處理，會自動設定權限 755 並做完整性檢查，每步結果顯示在簽名日誌。")
-			}
-
-			NBSection(.localized("Tweaks")) {
-				if !options.injectionFiles.isEmpty {
-					ForEach(options.injectionFiles, id: \.absoluteString) { tweak in
-						_file(tweak: tweak)
-					}
-				} else {
-					Text(verbatim: .localized("No files chosen."))
-						.font(.footnote)
-						.foregroundColor(.disabled())
-				}
-			} footer: {
-				Text("支援 .dylib 與 .deb。Instagram／RyukGram 需要 zxPluginsInject 時，請把該檔案一併選入；一般插件不要選 zx 檔案。")
-			}
+		NBList("注入插件") {
+			_introSection
+			_fileListSection
+			_advancedSection
+			_toolsSection
 		}
 		.toolbar {
 			NBToolbarButton(
@@ -51,49 +53,623 @@ struct SigningTweaksView: View {
 		}
 		.sheet(isPresented: $_isAddingPresenting) {
 			FileImporterRepresentableView(
-				allowedContentTypes: [.dylib, .deb],
+				allowedContentTypes: [.dylib, .deb, .framework, .bundle, .appex, .zip],
 				allowsMultipleSelection: true,
 				onDocumentsPicked: { urls in
-					guard !urls.isEmpty else { return }
-					
-					for url in urls {
-						FileManager.default.moveAndStore(url, with: "FeatherTweak") { url in
-							options.injectionFiles.append(url)
-						}
-					}
+					_addFiles(urls)
 				}
 			)
 			.ignoresSafeArea()
+		}
+		.sheet(isPresented: $_isImportingPackage) {
+			FileImporterRepresentableView(
+				allowedContentTypes: [.lcplugin],
+				allowsMultipleSelection: false,
+				onDocumentsPicked: { urls in
+					guard let url = urls.first else { return }
+					_importPackage(url)
+				}
+			)
+			.ignoresSafeArea()
+		}
+		.onAppear {
+			_loadAppContents()
+			_autoAttachDebIfNeeded()
 		}
 		.animation(.smooth, value: options.injectionFiles)
 	}
 }
 
-// MARK: - Extension: View
+// MARK: - Extension: Sections
 extension SigningTweaksView {
+	/// 頂部說明卡：預設行為一句話 + 大按鈕
 	@ViewBuilder
-	private func _file(tweak: URL) -> some View {
-		Label(tweak.lastPathComponent, systemImage: "folder.fill")
-			.lineLimit(2)
-			.frame(maxWidth: .infinity, alignment: .leading)
-			.swipeActions(edge: .trailing, allowsFullSwipe: true) {
-				_fileActions(tweak: tweak)
+	private var _introSection: some View {
+		NBSection("注入") {
+			Text("預設行為：選好的插件會在簽名時自動注入主程式，不需做其他設定。")
+				.font(.subheadline)
+
+			Button {
+				_isAddingPresenting = true
+			} label: {
+				Label("新增注入檔案", systemImage: "plus.circle.fill")
+					.frame(maxWidth: .infinity)
 			}
-			.contextMenu {
-				_fileActions(tweak: tweak)
+			.buttonStyle(.borderedProminent)
+			.controlSize(.large)
+
+			if let _notice {
+				HStack(alignment: .top, spacing: 8) {
+					Image(systemName: "info.circle.fill")
+						.foregroundStyle(.tint)
+					Text(_notice)
+						.font(.footnote)
+					Spacer()
+					Button {
+						self._notice = nil
+					} label: {
+						Image(systemName: "xmark.circle.fill")
+							.foregroundStyle(.secondary)
+					}
+					.buttonStyle(.plain)
+				}
 			}
+		} footer: {
+			Text("支援 .dylib、.deb、.framework、.bundle、.appex、.zip。選 .deb 只萃取 tweak dylib 與 .bundle 注入，deb 內其他檔案不會放入 App；dylib 直接注入主程式（放 Frameworks 資料夾並加入主執行檔 load command）。Instagram／RyukGram 需要 zxPluginsInject 時，請把該檔案一併選入；一般插件不要選 zx 檔案。注入後會自動設定權限 755 並做完整性檢查，每步結果顯示在簽名日誌。")
+		}
 	}
-	
+
+	/// 注入檔案清單：序號 = 載入順序
+	@ViewBuilder
+	private var _fileListSection: some View {
+		NBSection(
+			"注入檔案",
+			secondary: options.injectionFiles.isEmpty ? nil : "\(options.injectionFiles.count) 個"
+		) {
+			if options.injectionFiles.isEmpty {
+				Text("尚未選擇任何注入檔案。點上方「新增注入檔案」加入插件。")
+					.font(.footnote)
+					.foregroundColor(.disabled())
+			} else {
+				ForEach(Array(options.injectionFiles.enumerated()), id: \.element.absoluteString) { pair in
+					_fileRow(index: pair.offset, tweak: pair.element)
+				}
+			}
+		} footer: {
+			Text("清單順序就是插件的載入順序（1 最先載入），用上移／下移調整；左滑可移除注入。加入同名檔案會覆蓋舊的（插件更新），位置不變。")
+		}
+	}
+
+	@ViewBuilder
+	private func _fileRow(index: Int, tweak: URL) -> some View {
+		HStack(spacing: 10) {
+			Text("\(index + 1)")
+				.font(.footnote.bold())
+				.frame(width: 24, height: 24)
+				.background(Color.secondary.opacity(0.15))
+				.clipShape(Circle())
+
+			VStack(alignment: .leading, spacing: 3) {
+				Text(tweak.lastPathComponent)
+					.lineLimit(2)
+				_typeTag(for: tweak)
+			}
+
+			Spacer()
+
+			VStack(spacing: 2) {
+				Button {
+					_move(from: index, to: index - 1)
+				} label: {
+					Image(systemName: "chevron.up")
+				}
+				.disabled(index == 0)
+
+				Button {
+					_move(from: index, to: index + 1)
+				} label: {
+					Image(systemName: "chevron.down")
+				}
+				.disabled(index == options.injectionFiles.count - 1)
+			}
+			.buttonStyle(.borderless)
+			.font(.footnote)
+		}
+		.swipeActions(edge: .trailing, allowsFullSwipe: true) {
+			_fileActions(tweak: tweak)
+		}
+		.contextMenu {
+			_fileActions(tweak: tweak)
+		}
+	}
+
+	@ViewBuilder
+	private func _typeTag(for url: URL) -> some View {
+		let ext = url.pathExtension.lowercased()
+		Text(ext.isEmpty ? "檔案" : ext)
+			.font(.caption2.bold())
+			.padding(.horizontal, 6)
+			.padding(.vertical, 2)
+			.background(Color.accentColor.opacity(0.15))
+			.foregroundStyle(.tint)
+			.clipShape(Capsule())
+	}
+
 	@ViewBuilder
 	private func _fileActions(tweak: URL) -> some View {
 		Button(role: .destructive) {
-			FileManager.default.deleteStored(tweak) { url in
-				if let index = options.injectionFiles.firstIndex(where: { $0 == url }) {
-					options.injectionFiles.remove(at: index)
+			_remove(tweak)
+		} label: {
+			Label("移除注入", systemImage: "trash")
+		}
+	}
+
+	/// 進階區
+	@ViewBuilder
+	private var _advancedSection: some View {
+		NBSection("進階") {
+			DisclosureGroup(isExpanded: $_advancedExpanded) {
+				_optionToggle(
+					"同時注入擴充功能",
+					systemImage: "syringe",
+					description: "把插件 dylib 也注入 App 的擴充功能（PlugIns／Extensions），讓插件在小工具、分享擴充等地方也生效。一般插件不需要，開啟可能增加閃退風險。",
+					isOn: $options.injectIntoExtensions
+				)
+
+				_multiSelect(
+					title: "注入哪些擴充功能",
+					description: "勾選要注入的擴充功能；一個都不勾＝全部注入。需開啟上方「同時注入擴充功能」才生效。",
+					names: _extensionNames,
+					emptyText: "此 App 沒有擴充功能（PlugIns／Extensions 內無 .appex）。",
+					selection: $options.extensionTargets
+				)
+
+				_multiSelect(
+					title: "依賴框架注入",
+					description: "勾選要一併作為注入目標的依賴 framework；不勾選＝維持預設，只注入主程式。",
+					names: _frameworkNames,
+					emptyText: "此 App 的 Frameworks 資料夾內沒有 .framework。",
+					selection: $options.dependencyFrameworkTargets
+				)
+
+				_optionToggle(
+					"注入 deb 內的 framework",
+					systemImage: "shippingbox",
+					description: "deb 內若含 .framework，一併注入 App 的 Frameworks 資料夾。預設只萃取 dylib 與 .bundle。",
+					isOn: $options.injectDebFrameworks
+				)
+
+				_optionToggle(
+					"CydiaSubstrate 全域重寫",
+					systemImage: "arrow.triangle.2.circlepath",
+					description: "把所有 dylib 對 CydiaSubstrate 的依賴路徑全域重寫為 App 內的 substrate 路徑。預設只做必要的重寫，插件找不到 substrate 時再開。",
+					isOn: $options.substrateRewriteAll
+				)
+
+				_optionToggle(
+					"清理根目錄重複 dylib",
+					systemImage: "trash.slash",
+					description: "移除 App 根目錄與 Frameworks 內重複的 dylib，避免同一個插件被載入兩次。",
+					isOn: $options.cleanupRootDylibs
+				)
+
+				_optionToggle(
+					"確保 @rpath",
+					systemImage: "link",
+					description: "確保主執行檔有 @executable_path/Frameworks 的 rpath，讓注入的 dylib 找得到依賴。",
+					isOn: $options.ensureRpath
+				)
+
+				_optionToggle(
+					"新插件排最前",
+					systemImage: "arrow.up.to.line",
+					description: "之後新增的插件排在載入順序最前面（先載入）。已在清單內的順序不變，可用上移／下移調整。",
+					isOn: $options.newPluginFirst
+				)
+			} label: {
+				Label("進階注入選項", systemImage: "slider.horizontal.3")
+			}
+		} footer: {
+			Text("不確定就不要改：預設值就是正確行為，改錯可能讓 App 閃退。")
+		}
+	}
+
+	@ViewBuilder
+	private func _optionToggle(
+		_ title: String,
+		systemImage: String,
+		description: String,
+		isOn: Binding<Bool>
+	) -> some View {
+		VStack(alignment: .leading, spacing: 4) {
+			Toggle(isOn: isOn) {
+				Label(title, systemImage: systemImage)
+			}
+			Text(description)
+				.font(.caption)
+				.foregroundStyle(.secondary)
+		}
+		.padding(.vertical, 2)
+	}
+
+	@ViewBuilder
+	private func _multiSelect(
+		title: String,
+		description: String,
+		names: [String],
+		emptyText: String,
+		selection: Binding<[String]>
+	) -> some View {
+		VStack(alignment: .leading, spacing: 6) {
+			Text(title)
+				.font(.subheadline.bold())
+			Text(description)
+				.font(.caption)
+				.foregroundStyle(.secondary)
+
+			if names.isEmpty {
+				Text(emptyText)
+					.font(.footnote)
+					.foregroundColor(.disabled())
+			} else {
+				ForEach(names, id: \.self) { name in
+					_checkRow(name, isOn: _containsBinding(name, in: selection))
 				}
 			}
+		}
+		.padding(.vertical, 2)
+	}
+
+	@ViewBuilder
+	private func _checkRow(_ name: String, isOn: Binding<Bool>) -> some View {
+		Button {
+			isOn.wrappedValue.toggle()
 		} label: {
-			Label(.localized("Delete"), systemImage: "trash")
+			HStack(spacing: 8) {
+				Image(systemName: isOn.wrappedValue ? "checkmark.circle.fill" : "circle")
+					.foregroundStyle(isOn.wrappedValue ? Color.accentColor : Color.secondary)
+				Text(name)
+					.foregroundStyle(.primary)
+					.lineLimit(1)
+				Spacer()
+			}
+		}
+		.buttonStyle(.plain)
+	}
+
+	private func _containsBinding(_ name: String, in list: Binding<[String]>) -> Binding<Bool> {
+		Binding(
+			get: { list.wrappedValue.contains(name) },
+			set: { isOn in
+				if isOn {
+					if !list.wrappedValue.contains(name) {
+						list.wrappedValue.append(name)
+					}
+				} else {
+					list.wrappedValue.removeAll { $0 == name }
+				}
+			}
+		)
+	}
+
+	/// 插件工具區：提取／匯出交換包／匯入交換包
+	@ViewBuilder
+	private var _toolsSection: some View {
+		NBSection("插件工具") {
+			DisclosureGroup {
+				if _extractables.isEmpty {
+					Text("此 App 內沒有可提取的插件（Frameworks 內無 dylib、根目錄無 .bundle）。")
+						.font(.footnote)
+						.foregroundColor(.disabled())
+				} else {
+					ForEach(_extractables, id: \.absoluteString) { url in
+						ShareLink(item: url) {
+							HStack(spacing: 8) {
+								Image(systemName: "square.and.arrow.up")
+								Text(url.lastPathComponent)
+									.lineLimit(1)
+								Spacer()
+								_typeTag(for: url)
+							}
+						}
+					}
+				}
+			} label: {
+				Label("提取 App 內的插件", systemImage: "tray.and.arrow.up")
+			}
+
+			Button {
+				_exportPackage()
+			} label: {
+				Label(
+					_isExporting ? "打包中…" : "匯出插件交換包（.lcplugin）",
+					systemImage: "shippingbox.and.arrow.backward"
+				)
+			}
+			.disabled(options.injectionFiles.isEmpty || _isExporting)
+
+			Button {
+				_isImportingPackage = true
+			} label: {
+				Label("匯入插件交換包（.lcplugin）", systemImage: "shippingbox.and.arrow.forward")
+			}
+		} footer: {
+			Text("「提取」把 App 內已有的 dylib／.bundle 分享匯出，可留作備份或注入其他 App。交換包把目前清單的注入檔案打包成一個 .lcplugin，分享給別人或換裝置時匯入即可還原同一組插件。")
+		}
+	}
+}
+
+// MARK: - Extension: Actions
+extension SigningTweaksView {
+	/// 加入檔案：先存入暫存（moveAndStore），同名覆蓋舊的並提示。
+	/// 注意 moveAndStore 的 completion 是同步呼叫（見 NimbleExtensions），
+	/// 因此多選加入時清單順序與選取順序一致。
+	private func _addFiles(_ urls: [URL]) {
+		guard !urls.isEmpty else { return }
+
+		var added: [String] = []
+		var replaced: [String] = []
+
+		for url in urls {
+			FileManager.default.moveAndStore(url, with: "FeatherTweak") { stored in
+				if _insert(stored) {
+					replaced.append(stored.lastPathComponent)
+				} else {
+					added.append(stored.lastPathComponent)
+				}
+			}
+		}
+
+		var messages: [String] = []
+		if !added.isEmpty {
+			messages.append("已加入 \(added.count) 個注入檔案：\(added.joined(separator: "、"))")
+		}
+		if !replaced.isEmpty {
+			messages.append("已覆蓋更新同名插件：\(replaced.joined(separator: "、"))")
+		}
+		if !messages.isEmpty {
+			_notice = messages.joined(separator: "\n")
+		}
+	}
+
+	/// 插入清單；同名覆蓋舊檔（保留原位置）。回傳是否為覆蓋。
+	@discardableResult
+	private func _insert(_ stored: URL) -> Bool {
+		let name = stored.lastPathComponent
+		var didReplace = false
+
+		if let index = options.injectionFiles.firstIndex(where: { $0.lastPathComponent == name }) {
+			let old = options.injectionFiles[index]
+			options.injectionFiles[index] = stored
+			didReplace = true
+			// 舊檔若是 deb 自動附加的快取副本，交給 _rememberDeb 覆寫，不要先刪。
+			if old != stored && !_isDebCacheFile(old) {
+				FileManager.default.deleteStored(old) { _ in }
+			}
+		} else if options.newPluginFirst {
+			options.injectionFiles.insert(stored, at: 0)
+		} else {
+			options.injectionFiles.append(stored)
+		}
+
+		if stored.pathExtension.lowercased() == "deb" {
+			_rememberDeb(stored)
+		}
+		return didReplace
+	}
+
+	private func _remove(_ tweak: URL) {
+		// deb 自動附加的快取副本只移出清單、不刪檔，下次開同 App 仍會自動帶入。
+		if _isDebCacheFile(tweak) {
+			options.injectionFiles.removeAll { $0 == tweak }
+			_notice = "已移除注入：\(tweak.lastPathComponent)（下次開啟此 App 簽名頁仍會自動帶入；加入新版 deb 可覆蓋）"
+			return
+		}
+		FileManager.default.deleteStored(tweak) { url in
+			options.injectionFiles.removeAll { $0 == url }
+		}
+	}
+
+	private func _move(from: Int, to: Int) {
+		guard
+			options.injectionFiles.indices.contains(from),
+			options.injectionFiles.indices.contains(to)
+		else { return }
+		options.injectionFiles.swapAt(from, to)
+	}
+
+	// MARK: App 內容清單
+
+	private func _loadAppContents() {
+		guard let appDirectory = Storage.shared.getAppDirectory(for: app) else { return }
+		let fileManager = FileManager.default
+
+		let frameworksDirectory = appDirectory.appendingPathComponent("Frameworks")
+		let frameworkContents = (try? fileManager.contentsOfDirectory(
+			at: frameworksDirectory,
+			includingPropertiesForKeys: nil
+		)) ?? []
+
+		_frameworkNames = frameworkContents
+			.filter { $0.pathExtension.lowercased() == "framework" }
+			.map { $0.lastPathComponent }
+			.sorted()
+
+		var extensions: [String] = []
+		for folder in ["PlugIns", "Extensions"] {
+			let directory = appDirectory.appendingPathComponent(folder)
+			let contents = (try? fileManager.contentsOfDirectory(
+				at: directory,
+				includingPropertiesForKeys: nil
+			)) ?? []
+			extensions.append(contentsOf: contents
+				.filter { $0.pathExtension.lowercased() == "appex" }
+				.map { $0.lastPathComponent })
+		}
+		_extensionNames = Array(Set(extensions)).sorted()
+
+		let rootContents = (try? fileManager.contentsOfDirectory(
+			at: appDirectory,
+			includingPropertiesForKeys: nil
+		)) ?? []
+		let rootBundles = rootContents.filter { $0.pathExtension.lowercased() == "bundle" }
+		let frameworkDylibs = frameworkContents.filter { $0.pathExtension.lowercased() == "dylib" }
+		_extractables = (frameworkDylibs + rootBundles)
+			.sorted { $0.lastPathComponent < $1.lastPathComponent }
+	}
+
+	// MARK: DEB 自動附加
+
+	private static let _debAutoAttachKey = "SSign.debAutoAttach"
+
+	/// deb 快取根目錄（Application Support，非暫存，避免被系統清掉）
+	private var _debCacheBase: URL? {
+		guard let support = FileManager.default.urls(
+			for: .applicationSupportDirectory,
+			in: .userDomainMask
+		).first else { return nil }
+		return support.appendingPathComponent("SSignDebAutoAttach", isDirectory: true)
+	}
+
+	private func _isDebCacheFile(_ url: URL) -> Bool {
+		guard let base = _debCacheBase else { return false }
+		return url.path.hasPrefix(base.path + "/")
+	}
+
+	/// 記住 app.identifier -> deb 檔案路徑；檔案另存一份到 Application Support 快取，
+	/// 因為注入清單裡的是暫存副本，系統可能清掉。
+	private func _rememberDeb(_ stored: URL) {
+		guard
+			let identifier = app.identifier,
+			let base = _debCacheBase
+		else { return }
+
+		let safeIdentifier = identifier.map { character -> Character in
+			character.isLetter || character.isNumber || character == "." || character == "-" || character == "_"
+				? character
+				: "_"
+		}
+		let directory = base.appendingPathComponent(String(safeIdentifier), isDirectory: true)
+		let destination = directory.appendingPathComponent(stored.lastPathComponent)
+
+		do {
+			try FileManager.default.createDirectoryIfNeeded(at: directory)
+			if stored.path != destination.path {
+				try FileManager.default.removeFileIfNeeded(at: destination)
+				try FileManager.default.copyItem(at: stored, to: destination)
+			}
+		} catch {
+			return
+		}
+
+		var map = UserDefaults.standard.dictionary(forKey: Self._debAutoAttachKey) as? [String: String] ?? [:]
+		map[identifier] = destination.path
+		UserDefaults.standard.set(map, forKey: Self._debAutoAttachKey)
+	}
+
+	/// 開同 App 簽名頁時自動帶入上次的 deb（檔案還在、且未在清單內才帶）。
+	private func _autoAttachDebIfNeeded() {
+		guard !_didAutoAttachDeb else { return }
+		_didAutoAttachDeb = true
+
+		guard
+			let identifier = app.identifier,
+			let map = UserDefaults.standard.dictionary(forKey: Self._debAutoAttachKey) as? [String: String],
+			let path = map[identifier],
+			FileManager.default.fileExists(atPath: path)
+		else { return }
+
+		let url = URL(fileURLWithPath: path)
+		guard !options.injectionFiles.contains(where: { $0.lastPathComponent == url.lastPathComponent }) else { return }
+
+		if options.newPluginFirst {
+			options.injectionFiles.insert(url, at: 0)
+		} else {
+			options.injectionFiles.append(url)
+		}
+		_notice = "已自動附加上次為此 App 選的 deb：\(url.lastPathComponent)（不需要可左滑移除）"
+	}
+
+	// MARK: 插件交換包 .lcplugin
+
+	/// 把目前注入檔案 zip 成 .lcplugin 後分享。
+	/// 先壓成 .zip 再改名，避免 Zip 套件對輸出副檔名的檢查。
+	private func _exportPackage() {
+		guard !options.injectionFiles.isEmpty, !_isExporting else { return }
+		_isExporting = true
+
+		let files = options.injectionFiles
+		let baseName = (app.name ?? "Plugins")
+			.replacingOccurrences(of: "/", with: "_")
+		let workDirectory = FileManager.default.temporaryDirectory
+			.appendingPathComponent("SSignLcplugin_\(UUID().uuidString)", isDirectory: true)
+		let zipURL = workDirectory.appendingPathComponent("package.zip")
+		let packageURL = workDirectory.appendingPathComponent("\(baseName).lcplugin")
+
+		Task {
+			do {
+				try FileManager.default.createDirectoryIfNeeded(at: workDirectory)
+				try await Zip.zipFiles(
+					paths: files,
+					zipFilePath: zipURL,
+					password: nil,
+					compression: ZipCompression.allCases[ArchiveHandler.getCompressionLevel()],
+					progress: nil
+				)
+				try FileManager.default.moveItem(at: zipURL, to: packageURL)
+				await MainActor.run {
+					_isExporting = false
+					UIActivityViewController.show(activityItems: [packageURL])
+				}
+			} catch {
+				await MainActor.run {
+					_isExporting = false
+					_notice = "匯出交換包失敗：\(error.localizedDescription)"
+				}
+			}
+		}
+	}
+
+	/// 匯入 .lcplugin：解壓後把支援的注入檔案加入清單（同名覆蓋）。
+	/// 只取交換包最上層的檔案；若包內多包了一層資料夾會找不到檔案並提示。
+	private func _importPackage(_ url: URL) {
+		Zip.addCustomFileExtension("lcplugin")
+
+		let workDirectory = FileManager.default.temporaryDirectory
+			.appendingPathComponent("SSignLcpluginImport_\(UUID().uuidString)", isDirectory: true)
+
+		DispatchQueue.global(qos: .utility).async {
+			var picked: [URL] = []
+			var failure: String? = nil
+			do {
+				try FileManager.default.createDirectoryIfNeeded(at: workDirectory)
+				try Zip.unzipFile(
+					url,
+					destination: workDirectory,
+					overwrite: true,
+					password: nil,
+					progress: nil
+				)
+				let contents = try FileManager.default.contentsOfDirectory(
+					at: workDirectory,
+					includingPropertiesForKeys: nil
+				)
+				picked = contents
+					.filter { Self._supportedExtensions.contains($0.pathExtension.lowercased()) }
+					.sorted { $0.lastPathComponent < $1.lastPathComponent }
+			} catch {
+				failure = error.localizedDescription
+			}
+
+			DispatchQueue.main.async {
+				if let failure {
+					_notice = "匯入交換包失敗：\(failure)"
+				} else if picked.isEmpty {
+					_notice = "交換包內沒有可注入的檔案（支援 dylib、deb、framework、bundle、appex、zip，且檔案需在包的最上層）。"
+				} else {
+					_addFiles(picked)
+				}
+			}
 		}
 	}
 }

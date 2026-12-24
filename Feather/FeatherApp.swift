@@ -160,10 +160,6 @@ class AppDelegate: NSObject, UIApplicationDelegate {
 		_createDocumentsDirectories()
 		ResetView.clearWorkCache()
 		_addDefaultCertificates()
-		// SSign v1.2：iCloud 備份 KVS 同步與外部變更觀察（無 iCloud 權限時自動降級）
-		Task { @MainActor in
-			iCloudBackup.shared.startObserving()
-		}
 		return true
 	}
 	
