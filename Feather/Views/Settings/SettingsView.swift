@@ -41,6 +41,7 @@ struct SettingsView: View {
 				_signingSection()
 				_appearanceSection()
 				_filesSection()
+				_updateSection()
 				_logSection()
 			}
 		}
@@ -195,6 +196,23 @@ extension SettingsView {
 			}
 		} footer: {
 			Text("清理與重置會先確認，刪除後無法復原。")
+		}
+	}
+
+	@ViewBuilder
+	private func _updateSection() -> some View {
+		NBSection("更新", systemName: "arrow.down.circle") {
+			Button {
+				UpdateChecker.checkManually()
+			} label: {
+				_row(
+					"檢查更新",
+					subtitle: "目前版本 v\(UpdateChecker.currentVersion)，有新版會跳出更新",
+					systemImage: "arrow.down.circle"
+				)
+			}
+		} footer: {
+			Text("打開 App 時也會自動檢查更新。")
 		}
 	}
 

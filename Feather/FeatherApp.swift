@@ -65,7 +65,10 @@ struct FeatherApp: App {
 			}
 			// UIKit 元件（系統彈窗等）同步外觀：直接套所有 window，
 			// 不靠 topViewController（常常拿不到或拿到錯的）
-			.onAppear { _applyWindowAppearance() }
+			.onAppear {
+				_applyWindowAppearance()
+				UpdateChecker.checkOnLaunch()
+			}
 			.onChange(of: _userInterfaceStyle) { _ in _applyWindowAppearance() }
 			.onChange(of: _userTintColorHex) { _ in _applyWindowAppearance() }
 		}

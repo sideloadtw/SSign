@@ -29,5 +29,8 @@ struct SSignTabView: View {
 				.tag(TabEnum.settings)
 		}
 		// 外觀模式與強調色由 FeatherApp 根層統一套用，這裡不寫死
+		.onReceive(NotificationCenter.default.publisher(for: UpdateChecker.switchToLibraryNotification)) { _ in
+			selection = .library
+		}
 	}
 }
