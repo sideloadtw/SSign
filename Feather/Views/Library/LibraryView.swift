@@ -189,7 +189,7 @@ struct LibraryView: View {
 			}
 			.sheet(item: $_selectedInstallAppPresenting) { app in
 				InstallPreviewView(app: app.base, isSharing: app.archive)
-					.presentationDetents([.height(200)])
+					.presentationDetents([.height(320)])
 					.presentationDragIndicator(.visible)
 			}
 			.fullScreenCover(item: $_selectedSigningAppPresenting) { app in
@@ -242,6 +242,11 @@ struct LibraryView: View {
 			.onReceive(NotificationCenter.default.publisher(for: Notification.Name("Feather.installApp"))) { _ in
 				if let latest = _signedApps.first {
 					_selectedInstallAppPresenting = AnyApp(base: latest)
+				}
+			}
+			.onReceive(NotificationCenter.default.publisher(for: Notification.Name("Feather.shareApp"))) { _ in
+				if let latest = _signedApps.first {
+					_selectedInstallAppPresenting = AnyApp(base: latest, archive: true)
 				}
 			}
 			.onChange(of: _editMode) { mode in

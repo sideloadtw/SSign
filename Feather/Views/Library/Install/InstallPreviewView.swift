@@ -59,11 +59,7 @@ struct InstallPreviewView: View {
 		.onReceive(viewModel.$status) { newStatus in
 			if _installationMethod == 0 {
 				if case .ready = newStatus {
-					if _serverMethod == 0 {
-						UIApplication.shared.open(URL(string: installer.iTunesLink)!)
-					} else if _serverMethod == 1 {
-						_isWebviewPresenting = true
-					}
+					_triggerInstall()
 				}
 				
 				if case .sendingPayload = newStatus, _serverMethod == 1 {
@@ -121,6 +117,23 @@ struct InstallPreviewView: View {
 	@ViewBuilder
 	private func _button() -> some View {
 		ZStack {
+			// SSign: ready 時給明確「安裝」按鈕（原本只自動觸發一次，彈窗沒出現就卡在就緒）
+			if case .ready = viewModel.status, _installationMethod == 0, !isSharing {
+				Button {
+					_triggerInstall()
+				} label: {
+					Label("安裝", systemImage: "square.and.arrow.down")
+						.font(.headline)
+						.padding(.horizontal, 28)
+						.padding(.vertical, 13)
+						.foregroundStyle(.white)
+						.background(SSignTheme.accentGradient, in: Capsule())
+						.shadow(color: SSignTheme.accent.opacity(0.5), radius: 12, y: 4)
+				}
+				.buttonStyle(.plain)
+				.padding()
+				.compatTransition()
+			}
 			if viewModel.isCompleted {
 				Button {
 					UIApplication.openApp(with: app.identifier ?? "")
@@ -135,6 +148,16 @@ struct InstallPreviewView: View {
 		.animation(.easeInOut(duration: 0.3), value: viewModel.isCompleted)
 	}
 	
+	private func _triggerInstall() {
+		if _serverMethod == 0 {
+			if let url = URL(string: installer.iTunesLink) {
+				UIApplication.shared.open(url)
+			}
+		} else if _serverMethod == 1 {
+			_isWebviewPresenting = true
+		}
+	}
+
 	private func _install() {
 		guard isSharing || app.identifier != Bundle.main.bundleIdentifier! || _installationMethod == 1 else {
 			UIAlertController.showAlertWithOk(

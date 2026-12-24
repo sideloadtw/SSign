@@ -20,6 +20,10 @@ struct SigningView: View {
 	@State private var _isFilePickerPresenting = false
 	@State private var _isImagePickerPresenting = false
 	@State private var _isSigning = false
+	@State private var _showProgress = false
+	@State private var _logEntries: [SigningLogEntry] = []
+	@State private var _signFinished = false
+	@State private var _signError: String? = nil
 	@State private var _selectedPhoto: PhotosPickerItem? = nil
 	@State var appIcon: UIImage?
 	
@@ -47,6 +51,7 @@ struct SigningView: View {
 	var body: some View {
 		NBNavigationView("", displayMode: .inline) {
 			Form {
+				_appInfoCard(for: app)
 				_customizationOptions(for: app)
 				_cert()
 				_customizationProperties(for: app)
@@ -106,6 +111,17 @@ struct SigningView: View {
 				.ignoresSafeArea()
 			}
 			.photosPicker(isPresented: $_isImagePickerPresenting, selection: $_selectedPhoto)
+			.fullScreenCover(isPresented: $_showProgress) {
+				SigningProgressView(
+					appName: _temporaryOptions.appName ?? app.name ?? "App",
+					entries: $_logEntries,
+					isFinished: $_signFinished,
+					errorMessage: $_signError,
+					onInstall: { _finishAndNotify("Feather.installApp") },
+					onShare: { _finishAndNotify("Feather.shareApp") },
+					onClose: { _showProgress = false; dismiss() }
+				)
+			}
 			.onChange(of: _selectedPhoto) { newValue in
 				guard let newValue else { return }
 				
@@ -149,6 +165,39 @@ struct SigningView: View {
 
 // MARK: - Extension: View
 extension SigningView {
+	@ViewBuilder
+	private func _appInfoCard(for app: AppInfoPresentable) -> some View {
+		NBSection("App 資訊") {
+			HStack(spacing: 14) {
+				if let icon = appIcon {
+					Image(uiImage: icon).appIconStyle()
+				} else {
+					FRAppIconView(app: app, size: 56)
+				}
+				VStack(alignment: .leading, spacing: 3) {
+					Text(_temporaryOptions.appName ?? app.name ?? "未知 App")
+						.font(.headline)
+					Text(_temporaryOptions.appIdentifier ?? app.identifier ?? "")
+						.font(.footnote)
+						.foregroundStyle(.secondary)
+					Text("版本 \(_temporaryOptions.appVersion ?? app.version ?? "-")")
+						.font(.footnote)
+						.foregroundStyle(.secondary)
+				}
+				Spacer()
+			}
+			.padding(.vertical, 4)
+		}
+	}
+
+	private func _finishAndNotify(_ name: String) {
+		_showProgress = false
+		dismiss()
+		DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+			NotificationCenter.default.post(name: Notification.Name(name), object: nil)
+		}
+	}
+
 	@ViewBuilder
 	private func _customizationOptions(for app: AppInfoPresentable) -> some View {
 		NBSection(.localized("Customization")) {
@@ -278,23 +327,27 @@ extension SigningView {
 		let generator = UIImpactFeedbackGenerator(style: .light)
 		generator.impactOccurred()
 		_isSigning = true
-		
+		_logEntries = [SigningLogEntry(time: Date(), message: "任務 打包簽名")]
+		if let cert = _selectedCert() {
+			_logEntries.append(SigningLogEntry(time: Date(), message: "憑證 \(cert.nickname ?? "預設證書")"))
+		}
+		_signFinished = false
+		_signError = nil
+		_showProgress = true
+
 		FR.signPackageFile(
 			app,
 			using: _temporaryOptions,
 			icon: appIcon,
-			certificate: _selectedCert()
+			certificate: _selectedCert(),
+			onProgress: { message in
+				_logEntries.append(SigningLogEntry(time: Date(), message: message))
+			}
 		) { error in
+			_isSigning = false
 			if let error {
-				let ok = UIAlertAction(title: .localized("Dismiss"), style: .cancel) { _ in
-					dismiss()
-				}
-				
-				UIAlertController.showAlert(
-					title: "Error",
-					message: error.localizedDescription,
-					actions: [ok]
-				)
+				_signError = "錯誤：\(error.localizedDescription)"
+				_signFinished = true
 			} else {
 				if
 					_temporaryOptions.post_deleteAppAfterSigned,
@@ -302,13 +355,7 @@ extension SigningView {
 				{
 					Storage.shared.deleteApp(for: app)
 				}
-				
-				if _temporaryOptions.post_installAppAfterSigned {
-					DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-						NotificationCenter.default.post(name: Notification.Name("Feather.installApp"), object: nil)
-					}
-				}
-				dismiss()
+				_signFinished = true
 			}
 		}
 	}

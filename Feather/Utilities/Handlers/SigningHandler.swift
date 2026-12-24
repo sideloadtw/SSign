@@ -28,6 +28,11 @@ final class SigningHandler: NSObject {
 	// throw an error
 	var appIcon: UIImage?
 	var appCertificate: CertificatePair?
+	/// SSign: 簽名即時日誌回呼（主執行緒）
+	var onProgress: ((String) -> Void)?
+	private func _log(_ message: String) {
+		DispatchQueue.main.async { self.onProgress?(message) }
+	}
 	
 	init(app: AppInfoPresentable, options: Options = OptionsManager.shared.options) {
 		self._app = app
@@ -48,6 +53,7 @@ final class SigningHandler: NSObject {
 		
 		try _fileManager.copyItem(at: appUrl, to: movedAppURL)
 		_movedAppPath = movedAppURL
+		_log("快照 \(appUrl.lastPathComponent) 就緒")
 		Logger.misc.info("[\(self._uuid)] Moved Payload to: \(movedAppURL.path)")
 	}
 	
@@ -71,7 +77,9 @@ final class SigningHandler: NSObject {
 			try await _modifyPluginIdentifiers(old: oldIdentifier, new: identifier, for: movedAppPath)
 		}
 		
+		_log("讀取 App 資訊完成")
 		try await _modifyDict(using: infoDictionary, with: _options, to: movedAppPath)
+		_log("名稱／標識／版本修改完成")
 		
 		if let icon = appIcon {
 			try await _modifyDict(using: infoDictionary, for: icon, to: movedAppPath)
@@ -100,6 +108,7 @@ final class SigningHandler: NSObject {
 			}
 		}
 		
+		_log(_options.injectionFiles.isEmpty ? "無注入插件，跳過注入" : "注入插件連結完成")
 		// iOS "26" (19) needs special treatment
 		try await _locateMachosAndFixupArm64eSlice(for: movedAppPath)
 		
@@ -108,13 +117,16 @@ final class SigningHandler: NSObject {
 		}
 		
 		let handler = ZsignHandler(appUrl: movedAppPath, options: _options, cert: appCertificate)
+		_log("清理舊簽名與依賴")
 		try await handler.disinject()
 		
 		if
 			_options.signingOption == .default,
 			appCertificate != nil
 		{
+			_log("開始簽名…")
 			try await handler.sign()
+			_log("簽名完成")
 //		} else if _options.signingOption == .adhoc {
 //			try await handler.adhocSign()
 		} else if _options.signingOption == .onlyModify {
@@ -123,8 +135,11 @@ final class SigningHandler: NSObject {
 			throw SigningFileHandlerError.missingCertifcate
 		}
 		
+		_log("開始打包…")
 		try await self.move()
+		_log("打包完成")
 		try await self.addToDatabase()
+		_log("已加入程式庫，全部完成")
 		
 		if let error = handler.hadError {
 			throw error
