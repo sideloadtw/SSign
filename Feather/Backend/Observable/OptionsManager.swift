@@ -79,9 +79,9 @@ struct Options: Codable, Equatable {
 	
 	// MARK: Options
 	
-	/// Inject path (i.e. `@rpath`)
+	/// SSign: 注入方式已固定為預設行為（@executable_path/Frameworks/ 直接注入主程式），
+	/// 不再提供選擇；欄位保留只為相容舊版已存設定，TweakHandler 不讀取。
 	var injectPath: InjectPath
-	/// Inject folder (i.e. `Frameworks/`)
 	var injectFolder: InjectFolder
 	/// Random string appended to the app identifier
 	var ppqString: String

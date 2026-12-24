@@ -90,9 +90,12 @@ struct SigningProgressView: View {
 						.id(entry.id)
 					}
 					if let errorMessage {
-						Text(errorMessage)
+						// SSign: 失敗顯示一律經繁中映射（冪等，已映射過不會重複加工）
+						Text(SigningErrorMessages.friendlyMessage(forRawMessage: errorMessage))
 							.font(.system(size: 13, design: .monospaced))
 							.foregroundStyle(.red)
+							.textSelection(.enabled)
+							.frame(maxWidth: .infinity, alignment: .leading)
 					}
 				}
 				.padding(14)

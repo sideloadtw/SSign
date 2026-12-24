@@ -18,25 +18,3 @@ enum SSignTheme {
 		LinearGradient(colors: [accent, accentBlue], startPoint: .topLeading, endPoint: .bottomTrailing)
 	}
 }
-
-/// 檔案 Tab 佔位頁（第一版）
-struct FilesPlaceholderView: View {
-	var body: some View {
-		ZStack {
-			SSignTheme.background.ignoresSafeArea()
-			VStack(spacing: 16) {
-				Image(systemName: "folder")
-					.font(.system(size: 48))
-					.foregroundStyle(SSignTheme.accentGradient)
-				Text("檔案管理器即將推出")
-					.font(.headline)
-					.foregroundStyle(SSignTheme.text)
-				Text("檔案瀏覽、壓縮解壓與傳輸功能開發中")
-					.font(.subheadline)
-					.foregroundStyle(SSignTheme.secondaryText)
-			}
-			.padding(32)
-		}
-		.navigationTitle("檔案")
-	}
-}

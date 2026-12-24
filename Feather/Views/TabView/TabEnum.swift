@@ -40,7 +40,7 @@ enum TabEnum: String, CaseIterable, Hashable {
 		switch tab {
 		case .library: LibraryView()
 		case .sources: SourcesView()
-		case .files: NBNavigationView("檔案") { FilesPlaceholderView() }
+		case .files: NBNavigationView("檔案") { FileManagerView() }
 		case .certificates: NBNavigationView("證書") { CertificatesView() }
 		case .settings: SettingsView()
 		}

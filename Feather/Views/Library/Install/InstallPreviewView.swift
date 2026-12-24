@@ -158,6 +158,40 @@ struct InstallPreviewView: View {
 		}
 	}
 
+	/// SSign v1.2：上傳已簽名 IPA 到安裝節點，成功後用 itms-services 安裝。
+	/// 回傳 true 表示已交給節點安裝；false 表示失敗（已提示），呼叫端退回本機安裝。
+	/// 節點端規格見 InstallNodeManager.swift 開頭註解。
+	private func _installViaNode(packageUrl: URL, nodeURL: URL) async -> Bool {
+		await MainActor.run {
+			viewModel.status = .sendingPayload
+		}
+		do {
+			let manifestURL = try await InstallNodeManager.upload(
+				ipaURL: packageUrl,
+				bundleId: app.identifier ?? "",
+				version: app.version ?? "",
+				title: app.name ?? "App",
+				to: nodeURL
+			)
+			guard let itmsURL = InstallNodeManager.itmsServicesURL(manifestURL: manifestURL) else {
+				throw InstallNodeError.badResponse("無法組裝 itms-services 連結")
+			}
+			await MainActor.run {
+				viewModel.status = .installing
+				UIApplication.shared.open(itmsURL)
+			}
+			return true
+		} catch {
+			await MainActor.run {
+				UIAlertController.showAlertWithOk(
+					title: "安裝節點",
+					message: "\(error.localizedDescription)\n\n已自動退回本機安裝。"
+				)
+			}
+			return false
+		}
+	}
+
 	private func _install() {
 		guard isSharing || app.identifier != Bundle.main.bundleIdentifier! || _installationMethod == 1 else {
 			UIAlertController.showAlertWithOk(
@@ -167,15 +201,24 @@ struct InstallPreviewView: View {
 			return
 		}
 				
+		// SSign v1.2 安裝節點：先在主執行緒讀好設定再進背景任務
+		let nodeURL = InstallNodeSettings.isEnabled ? InstallNodeSettings.nodeBaseURL : nil
+
 		Task.detached {
 			do {
 				let handler = await ArchiveHandler(app: app, viewModel: viewModel)
 				try await handler.move()
-				
+
 				let packageUrl = try await handler.archive()
-				
+
 				if await !isSharing {
 					if await _installationMethod == 0 {
+						// 有設定伺服器節點時先上傳已簽名 IPA 到節點安裝；
+						// 上傳失敗自動退回下面的本機安裝並提示。
+						if let nodeURL, await _installViaNode(packageUrl: packageUrl, nodeURL: nodeURL) {
+							return
+						}
+
 						await MainActor.run {
 							installer.packageUrl = packageUrl
 							viewModel.status = .ready

@@ -54,27 +54,16 @@ struct SigningOptionsView: View {
 		}
 		
 		if (temporaryOptions == nil) {
-			NBSection(.localized("Tweaks")) {
-				Self.picker(
-					.localized("Injection Path"),
-					systemImage: "doc.badge.gearshape",
-					selection: $options.injectPath,
-					values: Options.InjectPath.allCases
-				)
-				
-				Self.picker(
-					.localized("Injection Folder"),
-					systemImage: "folder.badge.gearshape",
-					selection: $options.injectFolder,
-					values: Options.InjectFolder.allCases
-				)
-				
+			// SSign: 注入方式固定為預設正確行為，不提供路徑／資料夾選擇
+			NBSection("注入") {
 				_toggle(
-					.localized("Inject into Extensions"),
+					"同時注入擴充功能",
 					systemImage: "syringe",
 					isOn: $options.injectIntoExtensions,
 					temporaryValue: temporaryOptions?.injectIntoExtensions
 				)
+			} footer: {
+				Text("預設注入行為（固定）：.deb 只萃取 tweak dylib 與 .bundle，dylib 直接注入主程式；zxPluginsInject 僅用於 Instagram／RyukGram 或自備該檔案時。注入後自動設權限 755 並做完整性檢查，結果顯示在簽名日誌。")
 			}
 		}
 		

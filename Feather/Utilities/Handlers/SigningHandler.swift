@@ -28,6 +28,8 @@ final class SigningHandler: NSObject {
 	// throw an error
 	var appIcon: UIImage?
 	var appCertificate: CertificatePair?
+	/// SSign: 注入處理器（注入後保留，移除舊連結後再驗一次完整性）
+	private var _tweakHandler: TweakHandler?
 	/// SSign: 簽名即時日誌回呼（主執行緒）
 	var onProgress: ((String) -> Void)?
 	private func _log(_ message: String) {
@@ -100,15 +102,21 @@ final class SigningHandler: NSObject {
 			try await _locateMachosAndChangeToSDK26(for: movedAppPath)
 		}
 		
-		if _options.experiment_replaceSubstrateWithEllekit {
-			try await _inject(for: movedAppPath, with: _options)
-		} else {
-			if !_options.injectionFiles.isEmpty {
+		do {
+			if _options.experiment_replaceSubstrateWithEllekit {
 				try await _inject(for: movedAppPath, with: _options)
+			} else {
+				if !_options.injectionFiles.isEmpty {
+					try await _inject(for: movedAppPath, with: _options)
+				}
 			}
+		} catch {
+			// SSign: 注入失敗先把繁中說明寫進即時日誌，再往上拋
+			_log("錯誤：\(SigningErrorMessages.friendlyMessage(for: error))")
+			throw error
 		}
 		
-		_log(_options.injectionFiles.isEmpty ? "無注入插件，跳過注入" : "注入插件連結完成")
+		_log(_tweakHandler == nil ? "無注入插件，跳過注入" : "注入完成（完整性檢查通過）")
 		// iOS "26" (19) needs special treatment
 		try await _locateMachosAndFixupArm64eSlice(for: movedAppPath)
 		
@@ -119,6 +127,16 @@ final class SigningHandler: NSObject {
 		let handler = ZsignHandler(appUrl: movedAppPath, options: _options, cert: appCertificate)
 		_log("清理舊簽名與依賴")
 		try await handler.disinject()
+
+		// SSign: 移除舊連結可能誤刪本次注入的 load command，簽名前再驗一次
+		if let tweakHandler = _tweakHandler {
+			do {
+				try tweakHandler.verifyInjectionIntegrity(stage: "移除舊連結後")
+			} catch {
+				_log("錯誤：\(SigningErrorMessages.friendlyMessage(for: error))")
+				throw error
+			}
+		}
 		
 		if
 			_options.signingOption == .default,
@@ -132,7 +150,10 @@ final class SigningHandler: NSObject {
 		} else if _options.signingOption == .onlyModify {
 			//
 		} else {
-			throw SigningFileHandlerError.missingCertifcate
+			// SSign: 錯誤路徑先把繁中說明寫進即時日誌，再往上拋
+			let error = SigningFileHandlerError.missingCertifcate
+			_log("錯誤：\(SigningErrorMessages.friendlyMessage(for: error))")
+			throw error
 		}
 		
 		_log("開始打包…")
@@ -142,6 +163,8 @@ final class SigningHandler: NSObject {
 		_log("已加入程式庫，全部完成")
 		
 		if let error = handler.hadError {
+			// SSign: zsign 失敗先把繁中說明寫進即時日誌，再往上拋（完成回呼也會映射顯示）
+			_log("錯誤：\(SigningErrorMessages.friendlyMessage(for: error))")
 			throw error
 		}
 	}
@@ -411,6 +434,11 @@ extension SigningHandler {
 	
 	private func _inject(for app: URL, with options: Options) async throws {
 		let handler = TweakHandler(app: app, options: options)
+		// SSign: 注入每步（萃取、注入、權限、檢查）都進簽名即時日誌
+		handler.onProgress = { [weak self] message in
+			self?._log(message)
+		}
+		_tweakHandler = handler
 		try await handler.getInputFiles()
 	}
 	

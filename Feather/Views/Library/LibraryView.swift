@@ -18,6 +18,7 @@ struct LibraryView: View {
 	@State private var _selectedSigningAppPresenting: AnyApp?
 	@State private var _selectedInstallAppPresenting: AnyApp?
 	@State private var _isImportingPresenting = false
+	@State private var _isQuickInstallPresenting = false
 	@State private var _isDownloadingPresenting = false
 	@State private var _alertDownloadString: String = "" // for _isDownloadingPresenting
 	@State private var _updateCheckRotation = 0.0
@@ -196,6 +197,10 @@ struct LibraryView: View {
 				SigningView(app: app.base)
 					.compatNavigationTransition(id: app.base.uuid ?? "", ns: _namespace)
 			}
+			.sheet(isPresented: $_isQuickInstallPresenting) {
+				// SSign v1.2 快捷安裝：簽完發 Feather.installApp 通知回本頁開安裝頁
+				QuickInstallView(installViaNotification: true)
+			}
 			#if targetEnvironment(macCatalyst)
 			.fileImporter(
 				isPresented: $_isImportingPresenting,
@@ -265,6 +270,9 @@ struct LibraryView: View {
 extension LibraryView {
 	@ViewBuilder
 	private func _importActions() -> some View {
+		Button("快捷安裝", systemImage: "bolt.fill") {
+			_isQuickInstallPresenting = true
+		}
 		Button(.localized("Import from Files"), systemImage: "folder") {
 			_isImportingPresenting = true
 		}

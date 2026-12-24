@@ -17,25 +17,15 @@ struct SigningTweaksView: View {
 	// MARK: Body
 	var body: some View {
 		NBList(.localized("Tweaks")) {
-			NBSection(.localized("Injection")) {
-				SigningOptionsView.picker(
-					.localized("Injection Path"),
-					systemImage: "doc.badge.gearshape",
-					selection: $options.injectPath,
-					values: Options.InjectPath.allCases
-				)
-				SigningOptionsView.picker(
-					.localized("Injection Folder"),
-					systemImage: "folder.badge.gearshape",
-					selection: $options.injectFolder,
-					values: Options.InjectFolder.allCases
-				)
-				
+			// SSign: 注入方式固定為預設正確行為，不提供路徑／資料夾選擇
+			NBSection("注入") {
 				Toggle(isOn: $options.injectIntoExtensions) {
-					Label(.localized("Inject into Extensions"), systemImage: "syringe")
+					Label("同時注入擴充功能", systemImage: "syringe")
 				}
+			} footer: {
+				Text("預設注入行為（固定，不需選擇）：選 .deb 只萃取 tweak dylib 與 .bundle 注入，deb 內其他檔案不會放入 App；dylib 直接注入主程式（放 Frameworks 資料夾並加入主執行檔 load command）。zxPluginsInject 僅用於 Instagram／RyukGram 或你自備該檔案時，一般注入不使用。注入後不做額外 Mach-O 重寫後處理，會自動設定權限 755 並做完整性檢查，每步結果顯示在簽名日誌。")
 			}
-			
+
 			NBSection(.localized("Tweaks")) {
 				if !options.injectionFiles.isEmpty {
 					ForEach(options.injectionFiles, id: \.absoluteString) { tweak in
@@ -46,6 +36,8 @@ struct SigningTweaksView: View {
 						.font(.footnote)
 						.foregroundColor(.disabled())
 				}
+			} footer: {
+				Text("支援 .dylib 與 .deb。Instagram／RyukGram 需要 zxPluginsInject 時，請把該檔案一併選入；一般插件不要選 zx 檔案。")
 			}
 		}
 		.toolbar {
