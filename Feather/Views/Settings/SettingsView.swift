@@ -1,6 +1,6 @@
 //
 //  SettingsView.swift
-//  Feather
+//  SSign
 //
 //  Created by samara on 10.04.2025.
 //
@@ -38,18 +38,12 @@ struct SettingsView: View {
 	}
 
     
-	private let _donationsUrl = "https://github.com/sponsors/claration"
-	private let _githubUrl = "https://github.com/claration/Feather"
     
 	// MARK: Body
 	var body: some View {
 		NBNavigationView(.localized("Settings")) {
 			Form {
-				#if !NIGHTLY && !DEBUG
-					SettingsDonationCellView(site: _donationsUrl)
-				#endif
-                
-				_feedback()
+				_about()
                 
 				Section {
 					NavigationLink(destination: AppearanceView()) {
@@ -117,27 +111,18 @@ struct SettingsView: View {
 // MARK: - View extension
 extension SettingsView {
 	@ViewBuilder
-	private func _feedback() -> some View {
+	private func _about() -> some View {
 		Section {
 			NavigationLink(destination: AboutView()) {
 				Label {
-					Text(verbatim: .localized("About %@", arguments: Bundle.main.name))
+					Text(verbatim: "關於 SSign")
 				} icon: {
 					FRAppIconView(size: 23)
 				}
 			}
-            
-			Button(.localized("Submit Feedback"), systemImage: "safari") {
-				UIApplication.open(URL(string: "\(_githubUrl)/issues/new/choose")!)
-			}
-			Button(.localized("GitHub Repository"), systemImage: "safari") {
-				UIApplication.open(_githubUrl)
-			}
-		} footer: {
-			Text(.localized("If any issues occur within the app please report it via the GitHub repository. When submitting an issue, make sure to submit detailed information."))
 		}
 	}
-    
+
 	// SSign v1.2：安裝節點選擇
 	@ViewBuilder
 	private func _installNodeSection() -> some View {

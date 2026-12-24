@@ -1,6 +1,6 @@
 //
 //  SettingsTunnelView.swift
-//  Feather (idevice)
+//  SSign
 //
 //  Created by samara on 29.04.2025.
 //
@@ -46,8 +46,8 @@ struct TunnelView: View {
 							if !HeartbeatManager.shared.checkSocketConnection().isConnected {
 								DispatchQueue.main.async {
 									UIAlertController.showAlertWithOk(
-										title: "Socket",
-										message: "Unable to connect to TCP. Make sure you have loopback VPN enabled and you are on WiFi or Airplane mode."
+										title: "連線失敗",
+										message: "無法連上 TCP。請確認已啟用 loopback VPN，且裝置在 Wi-Fi 或飛航模式下。"
 									)
 								}
 							}

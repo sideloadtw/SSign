@@ -12,7 +12,6 @@ enum TabEnum: String, CaseIterable, Hashable {
 	case library
 	case sources
 	case files
-	case certificates
 	case settings
 	
 	var title: String {
@@ -20,7 +19,6 @@ enum TabEnum: String, CaseIterable, Hashable {
 		case .library: 		return "專案"
 		case .sources:     	return "應用"
 		case .files: 		return "檔案"
-		case .certificates:	return "證書"
 		case .settings: 	return "設定"
 		}
 	}
@@ -30,7 +28,6 @@ enum TabEnum: String, CaseIterable, Hashable {
 		case .library: 		return "shippingbox"
 		case .sources: 		return "square.grid.2x2"
 		case .files: 		return "folder"
-		case .certificates: return "person.text.rectangle"
 		case .settings: 	return "gearshape.2"
 		}
 	}
@@ -41,7 +38,6 @@ enum TabEnum: String, CaseIterable, Hashable {
 		case .library: LibraryView()
 		case .sources: SourcesView()
 		case .files: NBNavigationView("檔案") { FileManagerView() }
-		case .certificates: NBNavigationView("證書") { CertificatesView() }
 		case .settings: SettingsView()
 		}
 	}
@@ -51,7 +47,6 @@ enum TabEnum: String, CaseIterable, Hashable {
 			.library,
 			.sources,
 			.files,
-			.certificates,
 			.settings
 		]
 	}

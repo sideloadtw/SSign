@@ -1,6 +1,6 @@
 //
 //  ConfigurationDictAddView.swift
-//  Feather
+//  SSign
 //
 //  Created by samara on 20.04.2025.
 //

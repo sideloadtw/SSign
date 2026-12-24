@@ -1,6 +1,6 @@
 //
 //  InstallationView.swift
-//  Feather
+//  SSign
 //
 //  Created by samara on 3.06.2025.
 //

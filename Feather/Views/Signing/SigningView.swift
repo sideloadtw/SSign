@@ -53,10 +53,13 @@ struct SigningView: View {
 	var body: some View {
 		NBNavigationView("", displayMode: .inline) {
 			Form {
+				// SSign v1.3：App 資訊 → 自訂 → 注入插件（主要位置）→ 其他選項
+				// → 簽名證書在最下面，緊接浮動的開始簽名按鈕。
 				_appInfoCard(for: app)
 				_customizationOptions(for: app)
+				_injectionSection(for: app)
+				_otherOptions(for: app)
 				_cert()
-				_customizationProperties(for: app)
 				
 				// horrible
 				Rectangle()
@@ -91,10 +94,14 @@ struct SigningView: View {
 			.toolbar {
 				NBToolbarButton(role: .dismiss)
 				ToolbarItem(placement: .principal) {
-					Image("Glyph")
-						.resizable()
-						.scaledToFit()
-						.frame(height: 38)
+					// SSign 自己的標誌（不用 Feather 羽毛圖）
+					HStack(spacing: 6) {
+						Image(systemName: "signature")
+							.font(.title3.bold())
+						Text("SSign")
+							.font(.headline.bold())
+					}
+					.accessibilityLabel("SSign")
 				}
 				NBToolbarButton(
 					.localized("Reset"),
@@ -213,7 +220,7 @@ extension SigningView {
 
 	@ViewBuilder
 	private func _customizationOptions(for app: AppInfoPresentable) -> some View {
-		NBSection(.localized("Customization")) {
+		NBSection("自訂") {
 			Menu {
 				Button(.localized("Select Alternative Icon"), systemImage: "app.dashed") { _isAltPickerPresenting = true }
 				Button(.localized("Choose from Files"), systemImage: "folder") { _isFilePickerPresenting = true }
@@ -251,9 +258,64 @@ extension SigningView {
 		}
 	}
 	
+	/// SSign v1.3：注入插件入口放在簽名頁主要位置（自訂之後），
+	/// 不再埋在「修改／自訂」摺疊裡；顯示已選插件數。
+	@ViewBuilder
+	private func _injectionSection(for app: AppInfoPresentable) -> some View {
+		let count = _temporaryOptions.injectionFiles.count
+
+		NBSection(
+			"注入插件",
+			secondary: count == 0 ? "未選插件" : "已選 \(count) 個",
+			systemName: "syringe"
+		) {
+			NavigationLink {
+				SigningTweaksView(
+					app: app,
+					options: $_temporaryOptions
+				)
+			} label: {
+				HStack(spacing: 12) {
+					Image(systemName: "syringe.fill")
+						.font(.title3)
+						.foregroundStyle(.tint)
+						.frame(width: 36, height: 36)
+						.background(Color.accentColor.opacity(0.15))
+						.clipShape(RoundedRectangle(cornerRadius: 9))
+
+					VStack(alignment: .leading, spacing: 3) {
+						Text(count == 0 ? "選擇注入插件" : "已選 \(count) 個插件")
+							.font(.headline)
+						Text(count == 0 ? "點此加入 .dylib／.deb 等插件" : "點此查看或調整注入清單")
+							.font(.footnote)
+							.foregroundStyle(.secondary)
+						Text("自動判定，不需設定")
+							.font(.caption.bold())
+							.foregroundStyle(.tint)
+					}
+
+					Spacer()
+
+					if count > 0 {
+						Text("\(count)")
+							.font(.subheadline.bold())
+							.padding(.horizontal, 9)
+							.padding(.vertical, 4)
+							.background(Color.accentColor.opacity(0.15))
+							.foregroundStyle(.tint)
+							.clipShape(Capsule())
+					}
+				}
+				.padding(.vertical, 6)
+			}
+		} footer: {
+			Text("自動判定，不需設定：插件預設注入主程式，.deb 依 filter 自動配對（配到擴充功能就注入該擴充，否則注入主程式）。注入哪些擴充功能、依賴框架等進階勾選收在注入頁的「進階」裡，不設定就是正確行為。")
+		}
+	}
+
 	@ViewBuilder
 	private func _cert() -> some View {
-		NBSection(.localized("Signing")) {
+		NBSection("簽名證書") {
 			if let cert = _selectedCert() {
 				NavigationLink {
 					CertificatesView(selectedCert: $_temporaryCertificate)
@@ -271,8 +333,8 @@ extension SigningView {
 	}
 	
 	@ViewBuilder
-	private func _customizationProperties(for app: AppInfoPresentable) -> some View {
-		NBSection(.localized("Advanced")) {
+	private func _otherOptions(for app: AppInfoPresentable) -> some View {
+		NBSection("其他選項") {
 			DisclosureGroup(.localized("Modify")) {
 				NavigationLink(.localized("Existing Dylibs")) {
 					SigningDylibView(
@@ -294,13 +356,7 @@ extension SigningView {
 						app: app
 					)
 				}
-				
-				NavigationLink(.localized("Tweaks")) {
-					SigningTweaksView(
-						app: app,
-						options: $_temporaryOptions
-					)
-				}
+				// SSign v1.3：注入插件已拉到上方主要區塊，這裡不再重複放入口。
 			}
 			
 			NavigationLink(.localized("Properties")) {

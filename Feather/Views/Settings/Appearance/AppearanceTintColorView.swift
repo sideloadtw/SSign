@@ -1,6 +1,6 @@
 //
 //  AppearanceTintColorView.swift
-//  Feather
+//  SSign
 //
 //  Created by samara on 14.06.2025.
 //
@@ -11,16 +11,16 @@ import SwiftUI
 struct AppearanceTintColorView: View {
 	@AppStorage("Feather.userTintColor") private var _selectedColorHex: String = "#8B7CF0"
 	private let _tintOptions: [(name: String, hex: String)] = [
-		("Default", 		"#8B7CF0"),
+		("預設", 		"#8B7CF0"),
 		("V2", 				"#B496DC"),
-		("Berry",   		"#ff7a83"),
-		("Cool Blue", 		"#4161F1"),
-		("Fuchsia", 		"#FF00FF"),
+		("莓果",   		"#ff7a83"),
+		("冷藍", 		"#4161F1"),
+		("洋紅", 		"#FF00FF"),
 		("Protokolle", 		"#4CD964"),
 		("Aidoku", 			"#FF2D55"),
-		("Clock", 			"#FF9500"),
-		("Peculiar", 		"#4860e8"),
-		("Very Peculiar", 	"#5394F7"),
+		("時鐘橘", 			"#FF9500"),
+		("奇異", 		"#4860e8"),
+		("非常奇異", 	"#5394F7"),
 		("Emily",			"#e18aab")
 	]
 	// MARK: Body

@@ -1,6 +1,6 @@
 //
 //  ServerView.swift
-//  Feather
+//  SSign
 //
 //  Created by samara on 6.05.2025.
 //

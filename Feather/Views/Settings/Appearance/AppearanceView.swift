@@ -1,6 +1,6 @@
 //
 //  AppearanceView.swift
-//  Feather
+//  SSign
 //
 //  Created by samara on 7.05.2025.
 //

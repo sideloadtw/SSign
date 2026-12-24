@@ -10,15 +10,19 @@ import NimbleViews
 import Zip
 
 // MARK: - View
-/// SSign: 注入頁。預設行為固定、不用選注入方式；進階選項收在「進階注入選項」裡，
-/// 不改就是正確的預設行為。
+/// SSign: 注入頁。自動判定，不需設定：預設注入主程式、deb filter 自動配對；
+/// 進階勾選清單（注入哪些擴充功能、依賴框架注入等）收在預設收起的「進階」
+/// 摺疊區裡，點開才看得到，不設定就是正確行為。
 struct SigningTweaksView: View {
 	var app: AppInfoPresentable
 	@Binding var options: Options
 
 	@State private var _isAddingPresenting = false
 	@State private var _isImportingPackage = false
+	// 進階摺疊區與其內的勾選清單一律預設收起，不一開始列出全部清單。
 	@State private var _advancedExpanded = false
+	@State private var _extensionTargetsExpanded = false
+	@State private var _frameworkTargetsExpanded = false
 	@State private var _notice: String? = nil
 	@State private var _isExporting = false
 
@@ -86,7 +90,7 @@ extension SigningTweaksView {
 	@ViewBuilder
 	private var _introSection: some View {
 		NBSection("注入") {
-			Text("預設行為：選好的插件會在簽名時自動注入主程式，不需做其他設定。")
+			Text("自動判定，不需設定：選好的插件預設注入主程式；.deb 依 filter 自動配對（配到擴充功能就注入該擴充，否則注入主程式）。不做任何進階設定，就是正確行為。")
 				.font(.subheadline)
 
 			Button {
@@ -212,24 +216,28 @@ extension SigningTweaksView {
 				_optionToggle(
 					"同時注入擴充功能",
 					systemImage: "syringe",
-					description: "把插件 dylib 也注入 App 的擴充功能（PlugIns／Extensions），讓插件在小工具、分享擴充等地方也生效。一般插件不需要，開啟可能增加閃退風險。",
+					description: "預設關閉＝自動判定：插件注入主程式，.deb filter 配對到的擴充功能會自動注入，不用開這個。開啟是把插件 dylib 額外注入全部擴充功能（PlugIns／Extensions），一般插件不需要，可能增加閃退風險。",
 					isOn: $options.injectIntoExtensions
 				)
 
 				_multiSelect(
 					title: "注入哪些擴充功能",
-					description: "勾選要注入的擴充功能；一個都不勾＝全部注入。需開啟上方「同時注入擴充功能」才生效。",
+					description: "勾選要注入的擴充功能；一個都不勾＝自動判定（開啟上方「同時注入擴充功能」時全部注入，.deb filter 配對到的擴充也會自動注入）。勾了就只注入勾選的，filter 配對到名單外的擴充會被略過。",
+					autoSummary: "自動判定，不需設定（未勾選）",
 					names: _extensionNames,
 					emptyText: "此 App 沒有擴充功能（PlugIns／Extensions 內無 .appex）。",
-					selection: $options.extensionTargets
+					selection: $options.extensionTargets,
+					isExpanded: $_extensionTargetsExpanded
 				)
 
 				_multiSelect(
 					title: "依賴框架注入",
-					description: "勾選要一併作為注入目標的依賴 framework；不勾選＝維持預設，只注入主程式。",
+					description: "勾選要一併作為注入目標的依賴 framework；不勾選＝自動判定，只注入主程式。",
+					autoSummary: "自動判定，不需設定（未勾選，只注入主程式）",
 					names: _frameworkNames,
 					emptyText: "此 App 的 Frameworks 資料夾內沒有 .framework。",
-					selection: $options.dependencyFrameworkTargets
+					selection: $options.dependencyFrameworkTargets,
+					isExpanded: $_frameworkTargetsExpanded
 				)
 
 				_optionToggle(
@@ -267,10 +275,15 @@ extension SigningTweaksView {
 					isOn: $options.newPluginFirst
 				)
 			} label: {
-				Label("進階注入選項", systemImage: "slider.horizontal.3")
+				VStack(alignment: .leading, spacing: 2) {
+					Label("進階注入選項", systemImage: "slider.horizontal.3")
+					Text("自動判定，不需設定——點開才看得到進階勾選清單")
+						.font(.caption)
+						.foregroundStyle(.secondary)
+				}
 			}
 		} footer: {
-			Text("不確定就不要改：預設值就是正確行為，改錯可能讓 App 閃退。")
+			Text("自動判定，不需設定：不展開、不勾選就是正確行為（主程式注入＋.deb filter 自動配對）。只有插件在擴充功能裡不生效等特殊情況才需要進來改；不確定就不要改，改錯可能讓 App 閃退。")
 		}
 	}
 
@@ -292,32 +305,44 @@ extension SigningTweaksView {
 		.padding(.vertical, 2)
 	}
 
+	/// 進階勾選清單：本身也是預設收起的摺疊區，展開「進階」不會直接
+	/// 列出全部擴充功能／framework，點開清單才看得到勾選項。
 	@ViewBuilder
 	private func _multiSelect(
 		title: String,
 		description: String,
+		autoSummary: String,
 		names: [String],
 		emptyText: String,
-		selection: Binding<[String]>
+		selection: Binding<[String]>,
+		isExpanded: Binding<Bool>
 	) -> some View {
-		VStack(alignment: .leading, spacing: 6) {
-			Text(title)
-				.font(.subheadline.bold())
-			Text(description)
-				.font(.caption)
-				.foregroundStyle(.secondary)
+		DisclosureGroup(isExpanded: isExpanded) {
+			VStack(alignment: .leading, spacing: 6) {
+				Text(description)
+					.font(.caption)
+					.foregroundStyle(.secondary)
 
-			if names.isEmpty {
-				Text(emptyText)
-					.font(.footnote)
-					.foregroundColor(.disabled())
-			} else {
-				ForEach(names, id: \.self) { name in
-					_checkRow(name, isOn: _containsBinding(name, in: selection))
+				if names.isEmpty {
+					Text(emptyText)
+						.font(.footnote)
+						.foregroundColor(.disabled())
+				} else {
+					ForEach(names, id: \.self) { name in
+						_checkRow(name, isOn: _containsBinding(name, in: selection))
+					}
 				}
 			}
+			.padding(.vertical, 2)
+		} label: {
+			VStack(alignment: .leading, spacing: 2) {
+				Text(title)
+					.font(.subheadline.bold())
+				Text(selection.wrappedValue.isEmpty ? autoSummary : "已勾選 \(selection.wrappedValue.count) 個（手動指定）")
+					.font(.caption)
+					.foregroundStyle(.secondary)
+			}
 		}
-		.padding(.vertical, 2)
 	}
 
 	@ViewBuilder
