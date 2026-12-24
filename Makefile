@@ -1,4 +1,4 @@
-NAME := Feather
+NAME := SSign
 SCHEME := Feather
 PLATFORMS := iphoneos maccatalyst
 
@@ -55,7 +55,7 @@ $(PLATFORMS): deps
 	mkdir -p packages
 
 	@if [ "$@" = "iphoneos" ]; then \
-		ditto -c -k --sequesterRsrc --keepParent _build/Payload "packages/Feather.ipa"; \
+		ditto -c -k --sequesterRsrc --keepParent _build/Payload "packages/SSign.ipa"; \
 	else \
-		ditto -c -k --sequesterRsrc --keepParent _build/Payload/Feather.app "packages/Feather_Catalyst.zip"; \
+		ditto -c -k --sequesterRsrc --keepParent _build/Payload/Feather.app "packages/SSign_Catalyst.zip"; \
 	fi

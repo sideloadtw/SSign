@@ -114,9 +114,10 @@
 			<key>CFBundleURLIconFile</key>
 			<string>feather_extension</string>
 			<key>CFBundleURLName</key>
-			<string>thewonderofyou.Feather</string>
+			<string>tw.sideload.SSign</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
+				<string>ssign</string>
 				<string>feather</string>
 			</array>
 		</dict>
