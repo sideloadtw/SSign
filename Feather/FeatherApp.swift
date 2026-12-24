@@ -160,7 +160,22 @@ class AppDelegate: NSObject, UIApplicationDelegate {
 		_createDocumentsDirectories()
 		ResetView.clearWorkCache()
 		_addDefaultCertificates()
+		_ = BackgroundUploadManager.shared // 接回未完成的背景上傳
 		return true
+	}
+
+	/// 系統喚醒 App 處理背景上傳事件：handler 交給 BackgroundUploadManager，
+	/// 事件處理完（urlSessionDidFinishEvents）才呼叫，否則系統會再殺 App。
+	func application(
+		_ application: UIApplication,
+		handleEventsForBackgroundURLSession identifier: String,
+		completionHandler: @escaping () -> Void
+	) {
+		guard identifier == BackgroundUploadManager.sessionIdentifier else {
+			completionHandler()
+			return
+		}
+		BackgroundUploadManager.shared.setBackgroundCompletionHandler(completionHandler)
 	}
 	
 	private func _createPipeline() {

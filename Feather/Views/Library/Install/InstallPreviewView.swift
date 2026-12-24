@@ -57,6 +57,13 @@ final class NodeInstallController: ObservableObject {
 
 	init(app: AppInfoPresentable? = nil) {
 		self.app = app
+		// App 被結束期間背景上傳完成：回前景接續開啟安裝
+		NotificationCenter.default.addObserver(
+			forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+		) { [weak self] _ in
+			Task { @MainActor in self?._resumePendingInstall() }
+		}
+		Task { @MainActor in self._resumePendingInstall() }
 		_cancellable = viewModel.objectWillChange.sink { [weak self] _ in
 			self?.objectWillChange.send()
 		}
@@ -187,6 +194,23 @@ final class NodeInstallController: ObservableObject {
 				?? "安裝失敗：\(error.localizedDescription)"
 			phase = .failed(message: message, node: node)
 			AppLog.write("安裝失敗：\(app.name ?? "App")（\(node.displayName)）；\(message)", category: "安裝")
+		}
+	}
+
+	/// 背景上傳在 App 被結束期間完成時，回前景接續開啟安裝彈窗
+	private func _resumePendingInstall() {
+		guard !phase.isBusy,
+		      let manifestURL = BackgroundUploadManager.consumePendingManifestURL(),
+		      let itmsURL = InstallNodeManager.itmsServicesURL(manifestURL: manifestURL)
+		else { return }
+		phase = .opening(.singapore)
+		Task {
+			if await UIApplication.shared.open(itmsURL) {
+				phase = .opened(.singapore)
+				AppLog.write("背景上傳完成，已開啟安裝", category: "安裝")
+			} else {
+				phase = .failed(message: "背景上傳完成，但系統拒絕開啟安裝連結，請重新安裝", node: .singapore)
+			}
 		}
 	}
 

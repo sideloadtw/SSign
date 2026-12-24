@@ -227,14 +227,17 @@ enum InstallNodeManager {
 
 		// IPA 可能很大，multipart body 先寫到暫存檔再用 upload(fromFile:)，
 		// 避免整包讀進記憶體。
-		let bodyURL = FileManager.default.temporaryDirectory
+		// 背景上傳：body 檔放 Application Support，App 被系統結束後
+		// 背景傳輸仍能讀檔續傳；完成後由 _uploadOnce 的 defer 清掉，
+		// 被結束的殘檔下次啟動由 BackgroundUploadManager 清理。
+		let bodyURL = BackgroundUploadManager.uploadsDirectory
 			.appendingPathComponent("SSignNodeUpload-\(UUID().uuidString).multipart")
 		defer { try? FileManager.default.removeItem(at: bodyURL) }
 		try _writeMultipartBody(ipaURL: ipaURL, bundleId: bundleId, version: version, title: title, boundary: boundary, to: bodyURL)
 
 		var request = URLRequest(url: uploadURL)
 		request.httpMethod = "POST"
-		request.timeoutInterval = 60 // 無進度（閒置）逾時，避免無限卡住
+		request.timeoutInterval = 300 // 背景傳輸可能被系統暫停，閒置逾時放寬；卡住由自動重試接手
 		request.setValue(
 			"multipart/form-data; boundary=\(boundary)",
 			forHTTPHeaderField: "Content-Type"
@@ -244,12 +247,12 @@ enum InstallNodeManager {
 			request.setValue(token, forHTTPHeaderField: "X-SSign-Token")
 		}
 
-		let runner = _UploadTaskRunner(onProgress: onProgress)
+		let runner = BackgroundUploadManager.shared
 		let (data, response): (Data, URLResponse)
 		do {
-			(data, response) = try await runner.run(request: request, fileURL: bodyURL)
+			(data, response) = try await runner.upload(request: request, fileURL: bodyURL, onProgress: onProgress)
 		} catch let error as URLError {
-			let sentComplete = runner.totalBytes > 0 && runner.sentBytes >= runner.totalBytes
+			let sentComplete = runner.lastSentComplete
 			switch error.code {
 			case .timedOut:
 				throw InstallNodeError.uploadTimedOut(responseLost: sentComplete)
@@ -367,32 +370,84 @@ enum InstallNodeManager {
 	}
 }
 
-// MARK: - 上傳進度（URLSession delegate）
-/// delegate 版上傳：didSendBodyData 回報已送/總位元組；
-/// 閒置 60 秒無進度由 timeoutIntervalForRequest 觸發逾時，不無限卡住。
-private final class _UploadTaskRunner: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate, @unchecked Sendable {
-	private let _onProgress: (@Sendable (Int64, Int64) -> Void)?
-	private var _continuation: CheckedContinuation<(Data, URLResponse), Error>?
-	private var _data = Data()
-	private let _lock = NSLock()
-	private(set) var sentBytes: Int64 = 0
-	private(set) var totalBytes: Int64 = 0
+// MARK: - 背景上傳（URLSession background configuration）
+/// SSign v1.4.2：節點上傳走背景 session，App 切到背景（甚至被系統
+/// 結束）上傳不中斷，完成後回前景接續安裝（Feather/LCSign 行為）。
+/// 固定 identifier 單例：系統喚醒 App 處理背景事件時，必須用同一個
+/// identifier 重建 session 才能接回未完成任務的 delegate 回呼。
+final class BackgroundUploadManager: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate, @unchecked Sendable {
+	static let shared = BackgroundUploadManager()
+	static let sessionIdentifier = "tw.sideload.SSign.background-upload"
+	private static let _pendingManifestKey = "SSign.pendingInstallManifestURL"
 
-	init(onProgress: (@Sendable (Int64, Int64) -> Void)?) {
-		_onProgress = onProgress
+	/// 上傳 body 暫存目錄（Application Support，背景傳輸期間不被清掉）
+	static var uploadsDirectory: URL {
+		let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+			?? FileManager.default.temporaryDirectory
+		let dir = base.appendingPathComponent("SSignUploads", isDirectory: true)
+		try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+		return dir
 	}
 
-	func run(request: URLRequest, fileURL: URL) async throws -> (Data, URLResponse) {
-		let config = URLSessionConfiguration.ephemeral
-		config.timeoutIntervalForRequest = 60
+	private struct _Pending {
+		var continuation: CheckedContinuation<(Data, URLResponse), Error>?
+		var onProgress: (@Sendable (Int64, Int64) -> Void)?
+		var data = Data()
+		var sentBytes: Int64 = 0
+		var totalBytes: Int64 = 0
+	}
+
+	private let _lock = NSLock()
+	private var _pending: [Int: _Pending] = [:]
+	private var _backgroundCompletionHandler: (() -> Void)?
+	/// 最近一次上傳是否已送完才失敗（回應遺失判斷用）
+	private(set) var lastSentComplete = false
+
+	private lazy var _session: URLSession = {
+		let config = URLSessionConfiguration.background(withIdentifier: Self.sessionIdentifier)
+		config.sessionSendsLaunchEvents = true
+		config.isDiscretionary = false
+		config.timeoutIntervalForRequest = 300
 		config.timeoutIntervalForResource = 7200
-		let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
-		defer { session.invalidateAndCancel() }
-		return try await withCheckedThrowingContinuation { continuation in
-			_continuation = continuation
-			session.uploadTask(with: request, fromFile: fileURL).resume()
+		return URLSession(configuration: config, delegate: self, delegateQueue: nil)
+	}()
+
+	private override init() {
+		super.init()
+		_ = _session // 啟動即接回背景任務（系統喚醒時 delegate 才收得到事件）
+		_cleanupOrphanBodies()
+	}
+
+	/// AppDelegate handleEventsForBackgroundURLSession 轉交的 completion handler；
+	/// 所有背景事件處理完（urlSessionDidFinishEvents）才呼叫。
+	func setBackgroundCompletionHandler(_ handler: @escaping () -> Void) {
+		_lock.lock(); _backgroundCompletionHandler = handler; _lock.unlock()
+		_ = _session
+	}
+
+	func upload(
+		request: URLRequest,
+		fileURL: URL,
+		onProgress: (@Sendable (Int64, Int64) -> Void)?
+	) async throws -> (Data, URLResponse) {
+		try await withCheckedThrowingContinuation { continuation in
+			let task = _session.uploadTask(with: request, fromFile: fileURL)
+			_lock.lock()
+			_pending[task.taskIdentifier] = _Pending(continuation: continuation, onProgress: onProgress)
+			lastSentComplete = false
+			_lock.unlock()
+			task.resume()
 		}
 	}
+
+	/// App 被結束期間上傳完成、沒人接的 manifest；回前景時取走接續安裝
+	static func consumePendingManifestURL() -> URL? {
+		guard let raw = UserDefaults.standard.string(forKey: _pendingManifestKey) else { return nil }
+		UserDefaults.standard.removeObject(forKey: _pendingManifestKey)
+		return URL(string: raw)
+	}
+
+	// MARK: URLSession delegate
 
 	func urlSession(
 		_ session: URLSession,
@@ -402,25 +457,61 @@ private final class _UploadTaskRunner: NSObject, URLSessionTaskDelegate, URLSess
 		totalBytesExpectedToSend: Int64
 	) {
 		_lock.lock()
-		sentBytes = totalBytesSent
-		totalBytes = totalBytesExpectedToSend
+		_pending[task.taskIdentifier]?.sentBytes = totalBytesSent
+		_pending[task.taskIdentifier]?.totalBytes = totalBytesExpectedToSend
+		let onProgress = _pending[task.taskIdentifier]?.onProgress
 		_lock.unlock()
-		_onProgress?(totalBytesSent, totalBytesExpectedToSend)
+		onProgress?(totalBytesSent, totalBytesExpectedToSend)
 	}
 
 	func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-		_data.append(data)
+		_lock.lock()
+		_pending[dataTask.taskIdentifier]?.data.append(data)
+		_lock.unlock()
 	}
 
 	func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-		guard let continuation = _continuation else { return }
-		_continuation = nil
-		if let error {
-			continuation.resume(throwing: error)
-		} else if let response = task.response {
-			continuation.resume(returning: (_data, response))
-		} else {
-			continuation.resume(throwing: InstallNodeError.badResponse("節點無回應"))
+		_lock.lock()
+		let pending = _pending.removeValue(forKey: task.taskIdentifier)
+		if let pending, pending.totalBytes > 0 {
+			lastSentComplete = pending.sentBytes >= pending.totalBytes
+		}
+		_lock.unlock()
+
+		if let continuation = pending?.continuation {
+			if let error {
+				continuation.resume(throwing: error)
+			} else if let response = task.response {
+				continuation.resume(returning: (pending?.data ?? Data(), response))
+			} else {
+				continuation.resume(throwing: InstallNodeError.badResponse("節點無回應"))
+			}
+			return
+		}
+		// 沒有 continuation = App 被結束後由系統喚醒完成的上傳：
+		// 解析 manifest 存起來，回前景由 NodeInstallController 接續安裝。
+		guard error == nil, let data = pending?.data,
+		      let decoded = try? JSONDecoder().decode(_UploadResponse.self, from: data) else { return }
+		UserDefaults.standard.set(decoded.manifest_url, forKey: Self._pendingManifestKey)
+	}
+
+	func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
+		_lock.lock()
+		let handler = _backgroundCompletionHandler
+		_backgroundCompletionHandler = nil
+		_lock.unlock()
+		DispatchQueue.main.async { handler?() }
+	}
+
+	private struct _UploadResponse: Decodable { let manifest_url: String }
+
+	/// 清掉上次被結束時殘留的 body 檔（背景任務還在跑的由系統持有，不在此清）
+	private func _cleanupOrphanBodies() {
+		_session.getAllTasks { tasks in
+			guard tasks.isEmpty else { return }
+			let dir = Self.uploadsDirectory
+			let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+			for file in files { try? FileManager.default.removeItem(at: file) }
 		}
 	}
 }
