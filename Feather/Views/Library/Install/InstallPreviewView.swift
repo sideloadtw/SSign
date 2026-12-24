@@ -11,6 +11,7 @@
 import SwiftUI
 import Combine
 import OSLog
+import IDeviceSwift
 
 // MARK: - 安裝流程控制器
 @MainActor
@@ -69,7 +70,12 @@ final class NodeInstallController: ObservableObject {
 	/// 直接安裝：node 為 nil 時依設定解析（自動選最快／手動選擇）
 	func install(node forcedNode: InstallNode? = nil) async {
 		guard !phase.isBusy, let app else { return }
-		let node = forcedNode ?? await InstallNodeManager.resolveInstallNode()
+		let node: InstallNode
+		if let forcedNode {
+			node = forcedNode
+		} else {
+			node = await InstallNodeManager.resolveInstallNode()
+		}
 
 		// 本機伺服器隨 App 被取代而消失，不能用來更新 SSign 自己；
 		// 新加坡節點在伺服器端，沒這個問題。
@@ -186,17 +192,11 @@ struct InstallPreviewView: View {
 	@Environment(\.dismiss) var dismiss
 
 	@AppStorage("Feather.useShareSheetForArchiving") private var _useShareSheet: Bool = false
-	@StateObject private var _controller: NodeInstallController
+	@StateObject private var _controller = NodeInstallController()
 	@State private var _started = false
 
 	var app: AppInfoPresentable
-	var isSharing: Bool
-
-	init(app: AppInfoPresentable, isSharing: Bool = false) {
-		self.app = app
-		self.isSharing = isSharing
-		self._controller = StateObject(wrappedValue: NodeInstallController(app: app))
-	}
+	var isSharing: Bool = false
 
 	var body: some View {
 		VStack(spacing: 14) {
@@ -217,6 +217,7 @@ struct InstallPreviewView: View {
 		.task {
 			guard !_started else { return }
 			_started = true
+			_controller.app = app
 			if isSharing {
 				await _export()
 			} else {
