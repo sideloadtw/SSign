@@ -127,6 +127,7 @@ enum InstallNodeError: LocalizedError {
 	case invalidNodeURL
 	case insecureNodeURL
 	case uploadFailed(String)
+	case uploadTimedOut(responseLost: Bool)
 	case badResponse(String)
 	case packagingFailed(String)
 
@@ -138,6 +139,10 @@ enum InstallNodeError: LocalizedError {
 			return "安裝節點必須使用 HTTPS"
 		case .uploadFailed(let detail):
 			return "上傳到安裝節點失敗：\(detail)"
+		case .uploadTimedOut(let responseLost):
+			return responseLost
+				? "上傳已完成，但伺服器回應遺失（可能已收到檔案），請按重試。"
+				: "上傳逾時：60 秒沒有進度，網路可能中斷，請按重試或換本機安裝。"
 		case .badResponse(let detail):
 			return "安裝節點回傳格式不正確：\(detail)"
 		case .packagingFailed(let detail):
@@ -164,7 +169,8 @@ enum InstallNodeManager {
 		bundleId: String,
 		version: String,
 		title: String,
-		to nodeBaseURL: URL
+		to nodeBaseURL: URL,
+		onProgress: (@Sendable (Int64, Int64) -> Void)? = nil
 	) async throws -> URL {
 		guard nodeBaseURL.host != nil else {
 			throw InstallNodeError.invalidNodeURL
@@ -185,7 +191,7 @@ enum InstallNodeManager {
 
 		var request = URLRequest(url: uploadURL)
 		request.httpMethod = "POST"
-		request.timeoutInterval = 600
+		request.timeoutInterval = 60 // 無進度（閒置）逾時，避免無限卡住
 		request.setValue(
 			"multipart/form-data; boundary=\(boundary)",
 			forHTTPHeaderField: "Content-Type"
@@ -195,9 +201,23 @@ enum InstallNodeManager {
 			request.setValue(token, forHTTPHeaderField: "X-SSign-Token")
 		}
 
+		let runner = _UploadTaskRunner(onProgress: onProgress)
 		let (data, response): (Data, URLResponse)
 		do {
-			(data, response) = try await URLSession.shared.upload(for: request, fromFile: bodyURL)
+			(data, response) = try await runner.run(request: request, fileURL: bodyURL)
+		} catch let error as URLError {
+			let sentComplete = runner.totalBytes > 0 && runner.sentBytes >= runner.totalBytes
+			switch error.code {
+			case .timedOut:
+				throw InstallNodeError.uploadTimedOut(responseLost: sentComplete)
+			case .networkConnectionLost, .cannotConnectToHost, .notConnectedToInternet:
+				if sentComplete {
+					throw InstallNodeError.uploadTimedOut(responseLost: true)
+				}
+				throw InstallNodeError.uploadFailed("網路中斷（\(error.localizedDescription)），請按重試或換本機安裝")
+			default:
+				throw InstallNodeError.uploadFailed(error.localizedDescription)
+			}
 		} catch {
 			throw InstallNodeError.uploadFailed(error.localizedDescription)
 		}
@@ -301,5 +321,63 @@ enum InstallNodeManager {
 		}
 
 		try writer.write(contentsOf: Data("\r\n--\(boundary)--\r\n".utf8))
+	}
+}
+
+// MARK: - 上傳進度（URLSession delegate）
+/// delegate 版上傳：didSendBodyData 回報已送/總位元組；
+/// 閒置 60 秒無進度由 timeoutIntervalForRequest 觸發逾時，不無限卡住。
+private final class _UploadTaskRunner: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate, @unchecked Sendable {
+	private let _onProgress: (@Sendable (Int64, Int64) -> Void)?
+	private var _continuation: CheckedContinuation<(Data, URLResponse), Error>?
+	private var _data = Data()
+	private let _lock = NSLock()
+	private(set) var sentBytes: Int64 = 0
+	private(set) var totalBytes: Int64 = 0
+
+	init(onProgress: (@Sendable (Int64, Int64) -> Void)?) {
+		_onProgress = onProgress
+	}
+
+	func run(request: URLRequest, fileURL: URL) async throws -> (Data, URLResponse) {
+		let config = URLSessionConfiguration.ephemeral
+		config.timeoutIntervalForRequest = 60
+		config.timeoutIntervalForResource = 7200
+		let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
+		defer { session.invalidateAndCancel() }
+		return try await withCheckedThrowingContinuation { continuation in
+			_continuation = continuation
+			session.uploadTask(with: request, fromFile: fileURL).resume()
+		}
+	}
+
+	func urlSession(
+		_ session: URLSession,
+		task: URLSessionTask,
+		didSendBodyData bytesSent: Int64,
+		totalBytesSent: Int64,
+		totalBytesExpectedToSend: Int64
+	) {
+		_lock.lock()
+		sentBytes = totalBytesSent
+		totalBytes = totalBytesExpectedToSend
+		_lock.unlock()
+		_onProgress?(totalBytesSent, totalBytesExpectedToSend)
+	}
+
+	func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+		_data.append(data)
+	}
+
+	func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+		guard let continuation = _continuation else { return }
+		_continuation = nil
+		if let error {
+			continuation.resume(throwing: error)
+		} else if let response = task.response {
+			continuation.resume(returning: (_data, response))
+		} else {
+			continuation.resume(throwing: InstallNodeError.badResponse("節點無回應"))
+		}
 	}
 }

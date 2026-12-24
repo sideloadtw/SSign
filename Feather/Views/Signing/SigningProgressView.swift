@@ -62,6 +62,9 @@ struct SigningProgressView: View {
 			if finished { _autoInstallIfNeeded() }
 		}
 		.task {
+			_installer.onLog = { message in
+				Task { @MainActor in _log(message) }
+			}
 			// 頁面開啟時已完成（例如重新進入）也要觸發自動安裝
 			if isFinished { _autoInstallIfNeeded() }
 		}
@@ -147,13 +150,19 @@ struct SigningProgressView: View {
 		case .idle:
 			EmptyView()
 		case .packaging, .uploading, .opening:
-			HStack(spacing: 10) {
-				ProgressView()
-					.tint(SSignTheme.accent)
-				Text(_installer.statusText)
-					.font(.subheadline)
-					.foregroundStyle(SSignTheme.text)
-				Spacer()
+			VStack(alignment: .leading, spacing: 8) {
+				HStack(spacing: 10) {
+					ProgressView()
+						.tint(SSignTheme.accent)
+					Text(_installer.statusText)
+						.font(.subheadline)
+						.foregroundStyle(SSignTheme.text)
+					Spacer()
+				}
+				if let progress = _installer.uploadProgress {
+					ProgressView(value: progress)
+						.tint(SSignTheme.accent)
+				}
 			}
 			.padding(14)
 			.background(SSignTheme.card, in: RoundedRectangle(cornerRadius: 14))
@@ -172,17 +181,27 @@ struct SigningProgressView: View {
 					RoundedRectangle(cornerRadius: 14)
 						.strokeBorder(SSignTheme.border, lineWidth: 1)
 				}
-		case .failed(let message, _):
-			Label(message, systemImage: "exclamationmark.triangle.fill")
-				.font(.subheadline)
-				.foregroundStyle(.red)
-				.frame(maxWidth: .infinity, alignment: .leading)
-				.padding(14)
-				.background(SSignTheme.card, in: RoundedRectangle(cornerRadius: 14))
-				.overlay {
-					RoundedRectangle(cornerRadius: 14)
-						.strokeBorder(SSignTheme.border, lineWidth: 1)
+		case .failed(let message, let node):
+			VStack(alignment: .leading, spacing: 10) {
+				Label(message, systemImage: "exclamationmark.triangle.fill")
+					.font(.subheadline)
+					.foregroundStyle(.red)
+					.frame(maxWidth: .infinity, alignment: .leading)
+				Button {
+					_log("用\(node.displayName)重試安裝")
+					Task { await _installer.retrySameNode() }
+				} label: {
+					Label("重試上傳", systemImage: "arrow.clockwise")
+						.font(.subheadline.bold())
 				}
+				.buttonStyle(.bordered)
+			}
+			.padding(14)
+			.background(SSignTheme.card, in: RoundedRectangle(cornerRadius: 14))
+			.overlay {
+				RoundedRectangle(cornerRadius: 14)
+					.strokeBorder(SSignTheme.border, lineWidth: 1)
+			}
 		}
 	}
 

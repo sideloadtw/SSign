@@ -34,6 +34,13 @@ final class NodeInstallController: ObservableObject {
 	}
 
 	@Published private(set) var phase: Phase = .idle
+	/// 節點上傳進度 0...1（非上傳中為 nil）
+	@Published private(set) var uploadProgress: Double?
+	/// 「83/198 MB」
+	@Published private(set) var uploadBytesText: String?
+	/// 日誌回呼（SigningProgressView 接到即時日誌；每 10% 記一筆）
+	var onLog: ((String) -> Void)?
+	private var _lastLoggedDecile = -1
 	/// 要安裝的 App；SigningProgressView 在簽名完成後才設定
 	var app: AppInfoPresentable?
 
@@ -61,7 +68,11 @@ final class NodeInstallController: ObservableObject {
 		case .packaging:
 			let percent = Int(viewModel.packageProgress * 100)
 			return percent > 0 ? "打包 IPA 中… \(percent)%" : "打包 IPA 中…"
-		case .uploading(let node): return "上傳到\(node.displayName)中…"
+		case .uploading(let node):
+			if let uploadProgress, let uploadBytesText {
+				return "上傳到\(node.displayName)中… \(Int(uploadProgress * 100))%（\(uploadBytesText)）"
+			}
+			return "上傳到\(node.displayName)中…"
 		case .opening(let node): return "開啟安裝（\(node.displayName)）…"
 		case .opened: return "已開啟安裝，請在系統彈窗點「安裝」"
 		case .failed(let message, _): return message
@@ -100,6 +111,9 @@ final class NodeInstallController: ObservableObject {
 			switch node {
 			case .singapore:
 				phase = .uploading(node)
+				uploadProgress = 0
+				uploadBytesText = nil
+				_lastLoggedDecile = -1
 				guard let nodeURL = InstallNodeSettings.nodeBaseURL else {
 					throw InstallNodeError.invalidNodeURL
 				}
@@ -108,8 +122,13 @@ final class NodeInstallController: ObservableObject {
 					bundleId: app.identifier ?? "",
 					version: app.version ?? "",
 					title: app.name ?? "App",
-					to: nodeURL
+					to: nodeURL,
+					onProgress: { [weak self] sent, total in
+						Task { @MainActor in self?._updateUploadProgress(sent: sent, total: total) }
+					}
 				)
+				uploadProgress = nil
+				uploadBytesText = nil
 				guard let itmsURL = InstallNodeManager.itmsServicesURL(manifestURL: manifestURL) else {
 					throw InstallNodeError.badResponse("無法組裝 itms-services 連結")
 				}
@@ -151,10 +170,31 @@ final class NodeInstallController: ObservableObject {
 			phase = .opened(node)
 			AppLog.write("已開啟安裝：\(app.name ?? "App")（\(node.displayName)）", category: "安裝")
 		} catch {
+			uploadProgress = nil
+			uploadBytesText = nil
 			let message = (error as? LocalizedError)?.errorDescription
 				?? "安裝失敗：\(error.localizedDescription)"
 			phase = .failed(message: message, node: node)
 			AppLog.write("安裝失敗：\(app.name ?? "App")（\(node.displayName)）；\(message)", category: "安裝")
+		}
+	}
+
+	/// 上傳進度更新：百分比變化才刷新 UI；每跨 10% 記一筆日誌
+	private func _updateUploadProgress(sent: Int64, total: Int64) {
+		guard total > 0 else { return }
+		let fraction = min(1, Double(sent) / Double(total))
+		let percent = Int(fraction * 100)
+		if uploadProgress.map({ Int($0 * 100) }) != percent {
+			uploadProgress = fraction
+			let mb = { (bytes: Int64) in String(format: "%.0f", Double(bytes) / 1_048_576) }
+			uploadBytesText = "\(mb(sent))/\(mb(total)) MB"
+		}
+		let decile = percent / 10
+		if decile > _lastLoggedDecile {
+			_lastLoggedDecile = decile
+			let line = "上傳進度 \(percent)%（\(uploadBytesText ?? "")）"
+			onLog?(line)
+			AppLog.write(line, category: "安裝")
 		}
 	}
 
@@ -305,11 +345,17 @@ struct InstallPreviewView: View {
 				.foregroundStyle(.green)
 				.multilineTextAlignment(.center)
 		} else {
-			HStack(spacing: 8) {
-				ProgressView()
-				Text(_controller.statusText)
-					.font(.subheadline)
-					.foregroundStyle(.secondary)
+			VStack(spacing: 8) {
+				HStack(spacing: 8) {
+					ProgressView()
+					Text(_controller.statusText)
+						.font(.subheadline)
+						.foregroundStyle(.secondary)
+				}
+				if let progress = _controller.uploadProgress {
+					ProgressView(value: progress)
+						.frame(maxWidth: 260)
+				}
 			}
 		}
 	}
