@@ -22,13 +22,16 @@ final class NodeInstallController: ObservableObject {
 		case packaging
 		case uploading(InstallNode)
 		case opening(InstallNode)
+		/// 上傳完成、安裝連結就緒：等使用者按「點此安裝」手勢觸發
+		/// （自動開啟即使回傳 true，系統彈窗也可能沒跳，按鈕必須保留）
+		case readyToInstall(InstallNode)
 		case opened(InstallNode)
 		case failed(message: String, node: InstallNode)
 
 		var isBusy: Bool {
 			switch self {
 			case .packaging, .uploading, .opening: return true
-			case .idle, .opened, .failed: return false
+			case .idle, .readyToInstall, .opened, .failed: return false
 			}
 		}
 	}
@@ -38,6 +41,9 @@ final class NodeInstallController: ObservableObject {
 	@Published private(set) var uploadProgress: Double?
 	/// 「83/198 MB」
 	@Published private(set) var uploadBytesText: String?
+	/// 就緒的 itms-services 連結：「點此安裝」按鈕手勢觸發用，不需重新上傳
+	@Published private(set) var pendingInstallURL: URL?
+	@Published private(set) var pendingInstallNode: InstallNode?
 	/// 日誌回呼（SigningProgressView 接到即時日誌；每 10% 記一筆）
 	var onLog: ((String) -> Void)?
 	private var _lastLoggedDecile = -1
@@ -81,7 +87,8 @@ final class NodeInstallController: ObservableObject {
 			}
 			return "上傳到\(node.displayName)中…"
 		case .opening(let node): return "開啟安裝（\(node.displayName)）…"
-		case .opened: return "已開啟安裝，請在系統彈窗點「安裝」"
+		case .readyToInstall: return "上傳完成，請點下方「點此安裝」跳出系統安裝彈窗"
+		case .opened: return "已開啟安裝，請在系統彈窗點「安裝」；沒跳出就再點「點此安裝」"
 		case .failed(let message, _): return message
 		}
 	}
@@ -113,6 +120,8 @@ final class NodeInstallController: ObservableObject {
 			return
 		}
 
+		pendingInstallURL = nil
+		pendingInstallNode = nil
 		do {
 			let packageURL = try await _packageIfNeeded(app: app)
 			switch node {
@@ -150,10 +159,9 @@ final class NodeInstallController: ObservableObject {
 				guard let itmsURL = InstallNodeManager.itmsServicesURL(manifestURL: manifestURL) else {
 					throw InstallNodeError.badResponse("無法組裝 itms-services 連結")
 				}
-				phase = .opening(node)
-				guard await UIApplication.shared.open(itmsURL) else {
-					throw InstallNodeError.badResponse("系統拒絕開啟安裝連結，請再試一次或換本機安裝")
-				}
+				pendingInstallURL = itmsURL
+				pendingInstallNode = node
+				await _attemptOpenInstall(node: node, automatic: true)
 			case .local:
 				phase = .opening(node)
 				// Feather 舊設定 serverMethod=1 走 http+網頁，itms-services
@@ -181,12 +189,11 @@ final class NodeInstallController: ObservableObject {
 				guard let itmsURL = InstallNodeManager.itmsServicesURL(manifestURL: installer.plistEndpoint) else {
 					throw InstallNodeError.badResponse("無法組裝本機安裝連結")
 				}
-				guard await UIApplication.shared.open(itmsURL) else {
-					throw InstallNodeError.badResponse("系統拒絕開啟安裝連結，請再試一次或換新加坡節點安裝")
-				}
+				pendingInstallURL = itmsURL
+				pendingInstallNode = node
+				await _attemptOpenInstall(node: node, automatic: true)
 			}
-			phase = .opened(node)
-			AppLog.write("已開啟安裝：\(app.name ?? "App")（\(node.displayName)）", category: "安裝")
+			AppLog.write("安裝連結就緒：\(app.name ?? "App")（\(node.displayName)）", category: "安裝")
 		} catch {
 			uploadProgress = nil
 			uploadBytesText = nil
@@ -197,20 +204,39 @@ final class NodeInstallController: ObservableObject {
 		}
 	}
 
+	/// 「點此安裝」按鈕 action 內呼叫：使用者手勢觸發開啟安裝連結，
+	/// 不重新上傳。自動開啟沒跳彈窗時靠這個。
+	func openPendingInstall() {
+		guard let node = pendingInstallNode, pendingInstallURL != nil else { return }
+		Task { @MainActor in
+			await _attemptOpenInstall(node: node, automatic: false)
+		}
+	}
+
+	/// 主執行緒開啟 itms-services 並記錄回傳值。自動開啟（上傳完成／
+	/// 背景 session 回呼）常被系統擋或回傳 true 卻沒彈窗，所以不論
+	/// 成敗都停在 readyToInstall 保留「點此安裝」按鈕；只有使用者
+	/// 手勢觸發成功才進 opened（按鈕仍保留可再點）。
+	private func _attemptOpenInstall(node: InstallNode, automatic: Bool) async {
+		guard let itmsURL = pendingInstallURL else { return }
+		phase = .opening(node)
+		let opened = await UIApplication.shared.open(itmsURL)
+		let line = "開啟安裝連結（\(automatic ? "自動" : "手動")，\(node.displayName)）回傳：\(opened)"
+		onLog?(line)
+		AppLog.write(line, category: "安裝")
+		phase = (!automatic && opened) ? .opened(node) : .readyToInstall(node)
+	}
+
 	/// 背景上傳在 App 被結束期間完成時，回前景接續開啟安裝彈窗
 	private func _resumePendingInstall() {
 		guard !phase.isBusy,
 		      let manifestURL = BackgroundUploadManager.consumePendingManifestURL(),
 		      let itmsURL = InstallNodeManager.itmsServicesURL(manifestURL: manifestURL)
 		else { return }
-		phase = .opening(.singapore)
-		Task {
-			if await UIApplication.shared.open(itmsURL) {
-				phase = .opened(.singapore)
-				AppLog.write("背景上傳完成，已開啟安裝", category: "安裝")
-			} else {
-				phase = .failed(message: "背景上傳完成，但系統拒絕開啟安裝連結，請重新安裝", node: .singapore)
-			}
+		pendingInstallURL = itmsURL
+		pendingInstallNode = .singapore
+		Task { @MainActor in
+			await _attemptOpenInstall(node: .singapore, automatic: true)
 		}
 	}
 
@@ -382,6 +408,11 @@ struct InstallPreviewView: View {
 				.font(.subheadline)
 				.foregroundStyle(.red)
 				.multilineTextAlignment(.center)
+		} else if case .readyToInstall = _controller.phase {
+			Label(_controller.statusText, systemImage: "arrow.down.app.fill")
+				.font(.subheadline)
+				.foregroundStyle(.primary)
+				.multilineTextAlignment(.center)
 		} else if case .opened = _controller.phase {
 			Label(_controller.statusText, systemImage: "checkmark.circle.fill")
 				.font(.subheadline)
@@ -416,11 +447,22 @@ struct InstallPreviewView: View {
 				}
 				.buttonStyle(.borderedProminent)
 			}
-		} else if case .opened = _controller.phase {
-			Button("開啟 App") {
-				UIApplication.openApp(with: app.identifier ?? "")
+		} else if _controller.pendingInstallURL != nil {
+			VStack(spacing: 10) {
+				Button {
+					_controller.openPendingInstall()
+				} label: {
+					Label("點此安裝", systemImage: "square.and.arrow.down")
+						.font(.headline)
+						.frame(maxWidth: .infinity)
+						.padding(.vertical, 14)
+				}
+				.buttonStyle(.borderedProminent)
+				Button("開啟 App") {
+					UIApplication.openApp(with: app.identifier ?? "")
+				}
+				.buttonStyle(.bordered)
 			}
-			.buttonStyle(.bordered)
 		}
 	}
 

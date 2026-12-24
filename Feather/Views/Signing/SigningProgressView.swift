@@ -169,17 +169,33 @@ struct SigningProgressView: View {
 				RoundedRectangle(cornerRadius: 14)
 					.strokeBorder(SSignTheme.border, lineWidth: 1)
 			}
-		case .opened:
-			Label(_installer.statusText, systemImage: "checkmark.circle.fill")
-				.font(.subheadline)
-				.foregroundStyle(.green)
-				.frame(maxWidth: .infinity, alignment: .leading)
-				.padding(14)
-				.background(SSignTheme.card, in: RoundedRectangle(cornerRadius: 14))
-				.overlay {
-					RoundedRectangle(cornerRadius: 14)
-						.strokeBorder(SSignTheme.border, lineWidth: 1)
+		case .readyToInstall, .opened:
+			VStack(alignment: .leading, spacing: 10) {
+				Label(_installer.statusText, systemImage: "checkmark.circle.fill")
+					.font(.subheadline)
+					.foregroundStyle(.green)
+					.frame(maxWidth: .infinity, alignment: .leading)
+				// 自動開啟常沒跳彈窗：大顆按鈕讓使用者手勢觸發，不重新上傳
+				Button {
+					_log("手動點此安裝")
+					_installer.openPendingInstall()
+				} label: {
+					Label("點此安裝", systemImage: "square.and.arrow.down")
+						.font(.headline)
+						.frame(maxWidth: .infinity)
+						.padding(.vertical, 14)
+						.foregroundStyle(.white)
+						.background(SSignTheme.accentGradient, in: Capsule())
+						.shadow(color: SSignTheme.accent.opacity(0.5), radius: 14, y: 5)
 				}
+				.buttonStyle(.plain)
+			}
+			.padding(14)
+			.background(SSignTheme.card, in: RoundedRectangle(cornerRadius: 14))
+			.overlay {
+				RoundedRectangle(cornerRadius: 14)
+					.strokeBorder(SSignTheme.border, lineWidth: 1)
+			}
 		case .failed(let message, let node):
 			VStack(alignment: .leading, spacing: 10) {
 				Label(message, systemImage: "exclamationmark.triangle.fill")
@@ -256,11 +272,12 @@ struct SigningProgressView: View {
 					.shadow(color: SSignTheme.accent.opacity(0.5), radius: 14, y: 5)
 			}
 			.buttonStyle(.plain)
-		case .opened:
+		case .readyToInstall, .opened:
 			Button {
-				Task { await _installer.install() }
+				_log("手動點此安裝")
+				_installer.openPendingInstall()
 			} label: {
-				Label("再次安裝", systemImage: "square.and.arrow.down")
+				Label("點此安裝", systemImage: "square.and.arrow.down")
 					.font(.headline)
 					.frame(maxWidth: .infinity)
 					.padding(.vertical, 14)
