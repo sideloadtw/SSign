@@ -45,17 +45,15 @@ struct CertificatesView: View {
 		.navigationTitle("憑證庫")
 		.overlay {
 			if _certificates.isEmpty {
-				if #available(iOS 17, *) {
-					ContentUnavailableView {
-						Label("憑證庫是空的", systemImage: "questionmark.folder.fill")
-					} description: {
-						Text("匯入第一組 P12 憑證與描述檔，開始簽名。")
-					} actions: {
-						Button {
-							_isAddingPresenting = true
-						} label: {
-							NBButton("匯入憑證", style: .text)
-						}
+				SSignEmptyStateView(
+					title: "憑證庫是空的",
+					systemImage: "questionmark.folder.fill",
+					message: "匯入第一組 P12 憑證與描述檔，開始簽名。"
+				) {
+					Button {
+						_isAddingPresenting = true
+					} label: {
+						NBButton("匯入憑證", style: .text)
 					}
 				}
 			}

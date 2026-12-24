@@ -122,11 +122,11 @@ struct SourcesView: View {
 			.searchable(text: $_searchText, prompt: "搜尋軟體源")
 			.overlay {
 				if _sources.isEmpty {
-					ContentUnavailableView {
-						Label("尚無訂閱軟體源", systemImage: "globe.desk.fill")
-					} description: {
-						Text("新增第一個軟體源，開始瀏覽與下載 App。")
-					} actions: {
+					SSignEmptyStateView(
+						title: "尚無訂閱軟體源",
+						systemImage: "globe.desk.fill",
+						message: "新增第一個軟體源，開始瀏覽與下載 App。"
+					) {
 						Button {
 							_isAddingPresenting = true
 						} label: {

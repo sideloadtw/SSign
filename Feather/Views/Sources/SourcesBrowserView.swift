@@ -51,11 +51,11 @@ struct SourcesBrowserView: View {
 						reloadToken: _reloadToken
 					)
 					if _currentURL == nil {
-						ContentUnavailableView {
-							Label("輸入網址或搜尋", systemImage: "safari")
-						} description: {
-							Text("開啟軟體源頁面後，可直接加入訂閱；開啟 IPA 連結可直接下載。")
-						}
+						SSignEmptyStateView(
+							title: "輸入網址或搜尋",
+							systemImage: "safari",
+							message: "開啟軟體源頁面後，可直接加入訂閱；開啟 IPA 連結可直接下載。"
+						)
 					}
 				}
 				if _isSourceLink || _isPackageLink {

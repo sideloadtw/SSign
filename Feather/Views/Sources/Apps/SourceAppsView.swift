@@ -65,11 +65,11 @@ struct SourceAppsView: View {
 				!_sourceContexts.isEmpty
 			{
 				if _totalAppCount == 0 {
-					ContentUnavailableView {
-						Label("此軟體源沒有 App", systemImage: "tray")
-					} description: {
-						Text("軟體源已載入，但目前沒有可下載的 App。")
-					}
+					SSignEmptyStateView(
+						title: "此軟體源沒有 App",
+						systemImage: "tray",
+						message: "軟體源已載入，但目前沒有可下載的 App。"
+					)
 				} else {
 					SourceAppsTableRepresentableView(
 						sourceContexts: _sourceContexts,
@@ -82,11 +82,11 @@ struct SourceAppsView: View {
 					.ignoresSafeArea()
 				}
 			} else if viewModel.isFinished, _sourceContexts != nil {
-				ContentUnavailableView {
-					Label("無法載入軟體源", systemImage: "wifi.exclamationmark")
-				} description: {
-					Text("請確認網路連線與軟體源連結是否正確，再回到應用頁下拉重新整理。")
-				}
+				SSignEmptyStateView(
+					title: "無法載入軟體源",
+					systemImage: "wifi.exclamationmark",
+					message: "請確認網路連線與軟體源連結是否正確，再回到應用頁下拉重新整理。"
+				)
 			} else {
 				VStack(spacing: 12) {
 					ProgressView()

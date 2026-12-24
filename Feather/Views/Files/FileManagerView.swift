@@ -1409,11 +1409,11 @@ private struct ClipboardView: View {
 							.frame(maxWidth: .infinity)
 							.clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 					} else {
-						ContentUnavailableView {
-							Label("剪貼簿是空的", systemImage: "clipboard")
-						} description: {
-							Text("目前剪貼簿沒有文字或圖片內容。")
-						}
+						SSignEmptyStateView(
+							title: "剪貼簿是空的",
+							systemImage: "clipboard",
+							message: "目前剪貼簿沒有文字或圖片內容。"
+						)
 					}
 				}
 				.frame(maxWidth: .infinity, alignment: .leading)
