@@ -298,45 +298,87 @@ extension SigningView {
 				.padding(.vertical, 6)
 			}
 
-			// 已選插件直接列在下方，不用點進去才看得到選了什麼
+			// 已選插件直接列在下方且可操作：點按進插件頁、左滑刪除、長按刪除/調整載入順序
 			if count > 0 {
-				ForEach(Array(_temporaryOptions.injectionFiles.prefix(3).enumerated()), id: \.element.absoluteString) { pair in
-					HStack(spacing: 8) {
-						Text("\(pair.offset + 1)")
-							.font(.caption2.bold())
-							.frame(width: 20, height: 20)
-							.background(Color.secondary.opacity(0.15))
-							.clipShape(Circle())
+				ForEach(Array(_temporaryOptions.injectionFiles.enumerated()), id: \.element.absoluteString) { pair in
+					NavigationLink {
+						SigningTweaksView(app: app, options: $_temporaryOptions)
+					} label: {
+						HStack(spacing: 10) {
+							Text("\(pair.offset + 1)")
+								.font(.caption.bold())
+								.foregroundStyle(.tint)
+								.frame(width: 24, height: 24)
+								.background(Color.accentColor.opacity(0.15))
+								.clipShape(Circle())
 
-						Text(pair.element.lastPathComponent)
-							.font(.footnote)
-							.lineLimit(1)
-							.truncationMode(.middle)
+							VStack(alignment: .leading, spacing: 2) {
+								Text(pair.element.lastPathComponent)
+									.font(.subheadline)
+									.lineLimit(1)
+									.truncationMode(.middle)
+								Text("載入順序 \(pair.offset + 1) · 左滑可刪除")
+									.font(.caption2)
+									.foregroundStyle(.secondary)
+							}
 							.frame(maxWidth: .infinity, alignment: .leading)
 
-						let ext = pair.element.pathExtension.lowercased()
-						Text(ext.isEmpty ? "檔案" : ext)
-							.font(.caption2.bold())
-							.padding(.horizontal, 6)
-							.padding(.vertical, 2)
-							.background(Color.accentColor.opacity(0.15))
-							.foregroundStyle(.tint)
-							.clipShape(Capsule())
+							let ext = pair.element.pathExtension.lowercased()
+							Text(ext.isEmpty ? "檔案" : ext)
+								.font(.caption2.bold())
+								.padding(.horizontal, 7)
+								.padding(.vertical, 3)
+								.background(Color.accentColor.opacity(0.15))
+								.foregroundStyle(.tint)
+								.clipShape(Capsule())
+						}
+						.padding(.vertical, 4)
+						.contentShape(Rectangle())
 					}
-					.padding(.vertical, 2)
-				}
-
-				if count > 3 {
-					Text("等 \(count - 3) 個，點上方查看全部")
-						.font(.footnote)
-						.foregroundStyle(.secondary)
-						.frame(maxWidth: .infinity, alignment: .leading)
-						.padding(.leading, 28)
+					.swipeActions(edge: .trailing, allowsFullSwipe: true) {
+						Button(role: .destructive) {
+							withAnimation { _removeInjection(at: pair.offset) }
+						} label: {
+							Label("刪除", systemImage: "trash")
+						}
+					}
+					.contextMenu {
+						Button {
+							withAnimation { _moveInjection(from: pair.offset, by: -1) }
+						} label: {
+							Label("上移（較早載入）", systemImage: "arrow.up")
+						}
+						.disabled(pair.offset == 0)
+						Button {
+							withAnimation { _moveInjection(from: pair.offset, by: 1) }
+						} label: {
+							Label("下移（較晚載入）", systemImage: "arrow.down")
+						}
+						.disabled(pair.offset == count - 1)
+						Divider()
+						Button(role: .destructive) {
+							withAnimation { _removeInjection(at: pair.offset) }
+						} label: {
+							Label("刪除插件", systemImage: "trash")
+						}
+					}
 				}
 			}
 		} footer: {
 			Text("插件預設注入主程式，.deb 依 filter 自動配對擴充功能；不做進階設定就是正確行為。")
 		}
+	}
+
+	private func _removeInjection(at index: Int) {
+		guard _temporaryOptions.injectionFiles.indices.contains(index) else { return }
+		_temporaryOptions.injectionFiles.remove(at: index)
+	}
+
+	private func _moveInjection(from index: Int, by delta: Int) {
+		let target = index + delta
+		guard _temporaryOptions.injectionFiles.indices.contains(index),
+			  _temporaryOptions.injectionFiles.indices.contains(target) else { return }
+		_temporaryOptions.injectionFiles.swapAt(index, target)
 	}
 
 	/// 修改：移到注入插件上面、預設收合（LCSign 式，不常改不佔位置）；
