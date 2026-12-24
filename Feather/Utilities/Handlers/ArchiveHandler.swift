@@ -389,9 +389,7 @@ enum SSignZipWriter {
 			repeat {
 				let status: compression_status = srcBytes.withUnsafeMutableBufferPointer { srcBuf in
 					dstBuffer.withUnsafeMutableBufferPointer { dstBuf in
-						stream.src_ptr = (srcBuf.baseAddress
-							?? UnsafeMutablePointer<UInt8>(bitPattern: 1)!)
-							.advanced(by: consumedTotal)
+						stream.src_ptr = UnsafePointer(srcBuf.baseAddress!.advanced(by: consumedTotal))
 						stream.src_size = srcBytes.count - consumedTotal
 						stream.dst_ptr = dstBuf.baseAddress!
 						stream.dst_size = dstBuf.count
