@@ -101,6 +101,12 @@ class ServerInstaller: Identifiable, ObservableObject {
 		}
 	}
 		
+	/// 本機 HTTPS 是否就緒：伺服器有建立且憑證 commonName 讀得到
+	/// （缺失時 manifest 主機名退回 127.0.0.1 與憑證不符，安裝彈窗不會出現）
+	var isTLSReady: Bool {
+		_server != nil && readCommonName() != nil
+	}
+
 	func getServerMethod() -> Int {
 		UserDefaults.standard.integer(forKey: "Feather.serverMethod")
 	}

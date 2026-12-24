@@ -12,6 +12,7 @@ import SwiftUI
 import Combine
 import OSLog
 import IDeviceSwift
+import Network
 
 // MARK: - 安裝流程控制器
 @MainActor
@@ -113,7 +114,9 @@ final class NodeInstallController: ObservableObject {
 					throw InstallNodeError.badResponse("無法組裝 itms-services 連結")
 				}
 				phase = .opening(node)
-				_ = await UIApplication.shared.open(itmsURL)
+				guard await UIApplication.shared.open(itmsURL) else {
+					throw InstallNodeError.badResponse("系統拒絕開啟安裝連結，請再試一次或換本機安裝")
+				}
 			case .local:
 				phase = .opening(node)
 				// Feather 舊設定 serverMethod=1 走 http+網頁，itms-services
@@ -126,10 +129,24 @@ final class NodeInstallController: ObservableObject {
 				#if !targetEnvironment(macCatalyst)
 				BackgroundAudioManager.shared.start()
 				#endif
-				guard let itmsURL = URL(string: installer.iTunesLink) else {
+				// 憑證/commonName 缺失時 manifest 主機名會退回 127.0.0.1，
+				// 與憑證不符，iOS 會靜默不跳安裝彈窗——先擋下講明原因。
+				guard installer.isTLSReady else {
+					throw InstallNodeError.badResponse("本機安裝憑證缺失，無法啟動本機伺服器，請換新加坡節點安裝")
+				}
+				// 等本機 HTTPS 伺服器真的開始監聽再開 itms-services，
+				// 太早開 iOS 抓不到 manifest 就不會跳彈窗。
+				guard await Self._waitForLocalServer(port: installer.port) else {
+					throw InstallNodeError.badResponse("本機安裝伺服器啟動失敗，請再試一次或換新加坡節點安裝")
+				}
+				// manifest URL 必須百分比編碼（舊 iTunesLink 未編碼，
+				// 巢狀 https:// 連結會被 iOS 解析截斷而不跳彈窗）
+				guard let itmsURL = InstallNodeManager.itmsServicesURL(manifestURL: installer.plistEndpoint) else {
 					throw InstallNodeError.badResponse("無法組裝本機安裝連結")
 				}
-				_ = await UIApplication.shared.open(itmsURL)
+				guard await UIApplication.shared.open(itmsURL) else {
+					throw InstallNodeError.badResponse("系統拒絕開啟安裝連結，請再試一次或換新加坡節點安裝")
+				}
 			}
 			phase = .opened(node)
 			AppLog.write("已開啟安裝：\(app.name ?? "App")（\(node.displayName)）", category: "安裝")
@@ -138,6 +155,42 @@ final class NodeInstallController: ObservableObject {
 				?? "安裝失敗：\(error.localizedDescription)"
 			phase = .failed(message: message, node: node)
 			AppLog.write("安裝失敗：\(app.name ?? "App")（\(node.displayName)）；\(message)", category: "安裝")
+		}
+	}
+
+	/// 等本機伺服器埠開始接受連線（最多約 5 秒），就緒回 true
+	private static func _waitForLocalServer(port: Int) async -> Bool {
+		for _ in 0..<25 {
+			if await _canConnect(port: port) { return true }
+			try? await Task.sleep(nanoseconds: 200_000_000)
+		}
+		return false
+	}
+
+	private static func _canConnect(port: Int) async -> Bool {
+		await withCheckedContinuation { continuation in
+			let connection = NWConnection(
+				host: "127.0.0.1",
+				port: NWEndpoint.Port(rawValue: UInt16(port)) ?? 443,
+				using: .tcp
+			)
+			let resumed = _ResumeOnce()
+			connection.stateUpdateHandler = { state in
+				switch state {
+				case .ready:
+					connection.cancel()
+					if resumed.claim() { continuation.resume(returning: true) }
+				case .failed, .cancelled:
+					if resumed.claim() { continuation.resume(returning: false) }
+				default:
+					break
+				}
+			}
+			connection.start(queue: .global(qos: .utility))
+			DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1) {
+				connection.cancel()
+				if resumed.claim() { continuation.resume(returning: false) }
+			}
 		}
 	}
 
@@ -183,6 +236,19 @@ final class NodeInstallController: ObservableObject {
 		} catch {
 			throw InstallNodeError.packagingFailed(error.localizedDescription)
 		}
+	}
+}
+
+/// continuation 只 resume 一次的守衛
+private final class _ResumeOnce: @unchecked Sendable {
+	private let _lock = NSLock()
+	private var _claimed = false
+	func claim() -> Bool {
+		_lock.lock()
+		defer { _lock.unlock() }
+		if _claimed { return false }
+		_claimed = true
+		return true
 	}
 }
 

@@ -14,6 +14,7 @@ import UIKit
 // MARK: - View
 struct SettingsView: View {
 	@AppStorage("feather.selectedCert") private var _storedSelectedCert: Int = 0
+	@AppStorage(InstallNodeSettings.autoInstallKey) private var _autoInstall: Bool = true
 	@State private var _currentIcon: String? = UIApplication.shared.alternateIconName
 
 	// MARK: Fetch
@@ -108,6 +109,14 @@ extension SettingsView {
 					"簽名預設",
 					subtitle: "預設簽名選項與自動替換規則",
 					systemImage: "slider.horizontal.3"
+				)
+			}
+
+			Toggle(isOn: $_autoInstall) {
+				_row(
+					"簽名完成後自動安裝",
+					subtitle: "簽名一完成就直接開始安裝，不用再按安裝",
+					systemImage: "square.and.arrow.down"
 				)
 			}
 

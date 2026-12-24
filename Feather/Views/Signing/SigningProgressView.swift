@@ -34,6 +34,8 @@ struct SigningProgressView: View {
 	) private var _signedApps: FetchedResults<Signed>
 
 	@StateObject private var _installer = NodeInstallController()
+	@AppStorage(InstallNodeSettings.autoInstallKey) private var _autoInstall: Bool = true
+	@State private var _autoInstallStarted = false
 
 	private static let _timeFormatter: DateFormatter = {
 		let f = DateFormatter()
@@ -56,6 +58,13 @@ struct SigningProgressView: View {
 		}
 		.preferredColorScheme(.dark)
 		.interactiveDismissDisabled(!isFinished || _installer.phase.isBusy)
+		.onChange(of: isFinished) { finished in
+			if finished { _autoInstallIfNeeded() }
+		}
+		.task {
+			// 頁面開啟時已完成（例如重新進入）也要觸發自動安裝
+			if isFinished { _autoInstallIfNeeded() }
+		}
 	}
 
 	private var _header: some View {
@@ -261,6 +270,26 @@ struct SigningProgressView: View {
 					.shadow(color: SSignTheme.accent.opacity(0.5), radius: 14, y: 5)
 			}
 			.buttonStyle(.plain)
+		}
+	}
+
+	/// 簽名完成後自動安裝（設定預設開）：不用再按安裝鈕；
+	/// 關閉時維持顯示安裝鈕等使用者按。簽名失敗不自動安裝。
+	private func _autoInstallIfNeeded() {
+		guard _autoInstall, errorMessage == nil, !_autoInstallStarted,
+		      _installer.phase == .idle else { return }
+		_autoInstallStarted = true
+		Task {
+			// 已簽名清單（Core Data）可能晚一步才刷新，等它出現再安裝
+			for _ in 0..<20 {
+				if _signedApps.first(where: { $0.identifier == expectedBundleId }) != nil
+					|| _signedApps.first != nil {
+					break
+				}
+				try? await Task.sleep(nanoseconds: 500_000_000)
+			}
+			_log("簽名完成，自動開始安裝")
+			_startInstall()
 		}
 	}
 

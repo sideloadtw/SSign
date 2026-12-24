@@ -62,6 +62,7 @@ enum InstallNodeSettings {
 	static let tokenKey = "SSign.installNodeToken" // 節點 token（X-SSign-Token header）
 	static let selectedNodeKey = "SSign.installNodeSelected" // "local" / "singapore"
 	static let autoSelectKey = "SSign.installNodeAutoSelect" // 自動選擇最快（預設開）
+	static let autoInstallKey = "SSign.autoInstallAfterSigning" // 簽名完成後自動安裝（預設開）
 	static let defaultNodeURL = "https://sideloadtw.duckdns.org/ssign-node"
 
 	/// 節點 token（未設定回空字串）
@@ -93,6 +94,15 @@ enum InstallNodeSettings {
 			return UserDefaults.standard.bool(forKey: autoSelectKey)
 		}
 		set { UserDefaults.standard.set(newValue, forKey: autoSelectKey) }
+	}
+
+	/// 簽名完成後自動安裝（預設開；關閉才在日誌頁等使用者按安裝）
+	static var autoInstallAfterSigning: Bool {
+		get {
+			guard UserDefaults.standard.object(forKey: autoInstallKey) != nil else { return true }
+			return UserDefaults.standard.bool(forKey: autoInstallKey)
+		}
+		set { UserDefaults.standard.set(newValue, forKey: autoInstallKey) }
 	}
 
 	/// 是否已啟用節點安裝（模式為節點且 URL 非空且合法）
