@@ -297,6 +297,43 @@ extension SigningView {
 				}
 				.padding(.vertical, 6)
 			}
+
+			// 已選插件直接列在下方，不用點進去才看得到選了什麼
+			if count > 0 {
+				ForEach(Array(_temporaryOptions.injectionFiles.prefix(3).enumerated()), id: \.element.absoluteString) { pair in
+					HStack(spacing: 8) {
+						Text("\(pair.offset + 1)")
+							.font(.caption2.bold())
+							.frame(width: 20, height: 20)
+							.background(Color.secondary.opacity(0.15))
+							.clipShape(Circle())
+
+						Text(pair.element.lastPathComponent)
+							.font(.footnote)
+							.lineLimit(1)
+							.truncationMode(.middle)
+							.frame(maxWidth: .infinity, alignment: .leading)
+
+						let ext = pair.element.pathExtension.lowercased()
+						Text(ext.isEmpty ? "檔案" : ext)
+							.font(.caption2.bold())
+							.padding(.horizontal, 6)
+							.padding(.vertical, 2)
+							.background(Color.accentColor.opacity(0.15))
+							.foregroundStyle(.tint)
+							.clipShape(Capsule())
+					}
+					.padding(.vertical, 2)
+				}
+
+				if count > 3 {
+					Text("等 \(count - 3) 個，點上方查看全部")
+						.font(.footnote)
+						.foregroundStyle(.secondary)
+						.frame(maxWidth: .infinity, alignment: .leading)
+						.padding(.leading, 28)
+				}
+			}
 		} footer: {
 			Text("插件預設注入主程式，.deb 依 filter 自動配對擴充功能；不做進階設定就是正確行為。")
 		}
