@@ -11,12 +11,15 @@ import UIKit
 import AltSourceKit
 
 enum SSignTheme {
-	static let defaultAccentHex = "#D0AF6A"
+	static let defaultAccentHex = "#A98A4B"
 
 	/// 目前強調色（設定→外觀選的顏色，沒選過用預設金）
 	static var accent: Color {
 		Color(hex: UserDefaults.standard.string(forKey: "Feather.userTintColor") ?? defaultAccentHex)
 	}
+
+	/// 金色強調底上的文字色：深棕黑，白字在金底看不清楚（Travis 實機回饋）
+	static let onAccent = Color(red: 0x1F / 255, green: 0x18 / 255, blue: 0x0A / 255)
 
 	/// 舊名相容：跟著強調色走，不再寫死藍色
 	static var accentBlue: Color { accent }

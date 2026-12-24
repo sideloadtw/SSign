@@ -16,6 +16,14 @@ struct FeatherApp: App {
 	@UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 	
 	let heartbeat = HeartbeatManager.shared
+
+	init() {
+		// 標準金調暗（v1.4.6）：存過舊標準金 #D0AF6A 的自動換新色，
+		// 其他自訂色不動
+		if UserDefaults.standard.string(forKey: "Feather.userTintColor") == "#D0AF6A" {
+			UserDefaults.standard.set(SSignTheme.defaultAccentHex, forKey: "Feather.userTintColor")
+		}
+	}
 	
 	@StateObject var downloadManager = DownloadManager.shared
 	let storage = Storage.shared

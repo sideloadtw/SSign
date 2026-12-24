@@ -322,14 +322,19 @@ enum InstallNodeManager {
 		return await measureLatency(.singapore) != nil ? .singapore : .local
 	}
 
-	/// 組 itms-services 安裝連結
+	/// 組 itms-services 安裝連結。
+	/// url 值必須全百分比編碼（只留 unreserved 字元）：URLComponents
+	/// queryItems 不編碼巢狀 https:// 的 :/，iOS 解析到一半就放棄，
+	/// manifest 從未被抓、彈窗不跳（伺服器 log 證實，open 還回 true）。
 	static func itmsServicesURL(manifestURL: URL) -> URL? {
+		var unreserved = CharacterSet.alphanumerics
+		unreserved.insert(charactersIn: "-._~")
+		guard let encoded = manifestURL.absoluteString
+			.addingPercentEncoding(withAllowedCharacters: unreserved)
+		else { return nil }
 		var components = URLComponents()
 		components.scheme = "itms-services"
-		components.queryItems = [
-			URLQueryItem(name: "action", value: "download-manifest"),
-			URLQueryItem(name: "url", value: manifestURL.absoluteString)
-		]
+		components.percentEncodedQuery = "action=download-manifest&url=\(encoded)"
 		return components.url
 	}
 

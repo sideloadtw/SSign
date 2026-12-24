@@ -132,7 +132,7 @@ struct SourcesView: View {
 						} label: {
 							Text("新增軟體源")
 								.font(.system(size: 15, weight: .semibold))
-								.foregroundStyle(.white)
+								.foregroundStyle(SSignTheme.onAccent)
 								.padding(.horizontal, 20)
 								.frame(minHeight: 44)
 								.background(SSignTheme.accentGradient, in: Capsule())

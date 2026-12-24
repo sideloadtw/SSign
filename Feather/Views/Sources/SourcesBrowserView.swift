@@ -133,7 +133,7 @@ struct SourcesBrowserView: View {
 				} label: {
 					Label("下載此 IPA 並匯入程式庫", systemImage: "arrow.down.circle.fill")
 						.font(.system(size: 16, weight: .semibold))
-						.foregroundStyle(.white)
+						.foregroundStyle(SSignTheme.onAccent)
 						.frame(maxWidth: .infinity, minHeight: 50)
 						.background(SSignTheme.accentGradient, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
 				}
@@ -146,7 +146,7 @@ struct SourcesBrowserView: View {
 				} label: {
 					Label("將目前連結加入軟體源", systemImage: "plus.circle.fill")
 						.font(.system(size: 16, weight: .semibold))
-						.foregroundStyle(.white)
+						.foregroundStyle(SSignTheme.onAccent)
 						.frame(maxWidth: .infinity, minHeight: 50)
 						.background(SSignTheme.accentGradient, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
 				}

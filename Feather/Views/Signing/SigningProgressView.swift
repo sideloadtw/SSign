@@ -184,7 +184,7 @@ struct SigningProgressView: View {
 						.font(.headline)
 						.frame(maxWidth: .infinity)
 						.padding(.vertical, 14)
-						.foregroundStyle(.white)
+						.foregroundStyle(SSignTheme.onAccent)
 						.background(SSignTheme.accentGradient, in: Capsule())
 						.shadow(color: SSignTheme.accent.opacity(0.5), radius: 14, y: 5)
 				}
@@ -267,7 +267,7 @@ struct SigningProgressView: View {
 					.font(.headline)
 					.frame(maxWidth: .infinity)
 					.padding(.vertical, 14)
-					.foregroundStyle(.white)
+					.foregroundStyle(SSignTheme.onAccent)
 					.background(SSignTheme.accentGradient, in: Capsule())
 					.shadow(color: SSignTheme.accent.opacity(0.5), radius: 14, y: 5)
 			}
@@ -291,7 +291,7 @@ struct SigningProgressView: View {
 				.font(.headline)
 				.frame(maxWidth: .infinity)
 				.padding(.vertical, 14)
-				.foregroundStyle(.white.opacity(0.7))
+				.foregroundStyle(SSignTheme.onAccent.opacity(0.7))
 				.background(SSignTheme.accentGradient, in: Capsule())
 				.opacity(0.6)
 		case .idle:
@@ -300,7 +300,7 @@ struct SigningProgressView: View {
 					.font(.headline)
 					.frame(maxWidth: .infinity)
 					.padding(.vertical, 14)
-					.foregroundStyle(.white)
+					.foregroundStyle(SSignTheme.onAccent)
 					.background(SSignTheme.accentGradient, in: Capsule())
 					.shadow(color: SSignTheme.accent.opacity(0.5), radius: 14, y: 5)
 			}

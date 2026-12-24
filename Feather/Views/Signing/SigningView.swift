@@ -164,7 +164,7 @@ struct SigningView: View {
 			HStack(spacing: 8) {
 				if _isCheckingCertificate {
 					ProgressView()
-						.tint(.white)
+						.tint(SSignTheme.onAccent)
 				} else {
 					Image(systemName: "signature")
 				}
@@ -173,7 +173,7 @@ struct SigningView: View {
 			}
 			.frame(maxWidth: .infinity, alignment: .center)
 			.frame(height: 52)
-			.foregroundStyle(.white)
+			.foregroundStyle(SSignTheme.onAccent)
 			.background(
 				RoundedRectangle(cornerRadius: 14, style: .continuous)
 					.fill(Color.accentColor)

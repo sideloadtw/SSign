@@ -221,7 +221,7 @@ final class NodeInstallController: ObservableObject {
 		guard let itmsURL = pendingInstallURL else { return }
 		phase = .opening(node)
 		let opened = await UIApplication.shared.open(itmsURL)
-		let line = "開啟安裝連結（\(automatic ? "自動" : "手動")，\(node.displayName)）回傳：\(opened)"
+		let line = "開啟安裝連結（\(automatic ? "自動" : "手動")，\(node.displayName)）回傳：\(opened)\n\(itmsURL.absoluteString)"
 		onLog?(line)
 		AppLog.write(line, category: "安裝")
 		phase = (!automatic && opened) ? .opened(node) : .readyToInstall(node)
@@ -335,7 +335,7 @@ final class NodeInstallController: ObservableObject {
 				return try await handler.archive()
 			}.value
 			_packageURL = packageURL
-			onLog?("打包完成，IPA 大小 \(Self._sizeText(packageURL))")
+			onLog?(ArchiveHandler.lastPackageSummary ?? "打包完成，IPA 大小 \(Self._sizeText(packageURL))")
 			return packageURL
 		} catch {
 			throw InstallNodeError.packagingFailed(error.localizedDescription)

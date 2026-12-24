@@ -60,7 +60,7 @@ struct SourceNewsCardInfoView: View {
 						} label: {
 							Label("開啟連結", systemImage: "arrow.up.right")
 								.font(.system(size: 16, weight: .semibold))
-								.foregroundStyle(.white)
+								.foregroundStyle(SSignTheme.onAccent)
 								.frame(maxWidth: .infinity, minHeight: 50)
 								.background(SSignTheme.accentGradient, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
 						}

@@ -69,7 +69,7 @@ struct DownloadButtonView: View {
 			case .prominent:
 				Label("下載並匯入程式庫", systemImage: "arrow.down.circle.fill")
 					.font(.system(size: 16, weight: .semibold))
-					.foregroundStyle(.white)
+					.foregroundStyle(SSignTheme.onAccent)
 					.frame(maxWidth: .infinity, minHeight: 50)
 					.background(SSignTheme.accentGradient, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
 			}
