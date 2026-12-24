@@ -11,9 +11,9 @@ import UIKit
 import AltSourceKit
 
 enum SSignTheme {
-	static let defaultAccentHex = "#8B7CF0"
+	static let defaultAccentHex = "#CDAF67"
 
-	/// 目前強調色（設定→外觀選的顏色，沒選過用預設紫）
+	/// 目前強調色（設定→外觀選的顏色，沒選過用預設金）
 	static var accent: Color {
 		Color(hex: UserDefaults.standard.string(forKey: "Feather.userTintColor") ?? defaultAccentHex)
 	}
