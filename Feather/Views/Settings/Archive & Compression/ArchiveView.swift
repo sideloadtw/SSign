@@ -11,7 +11,7 @@ import NimbleViews
 
 // MARK: - View
 struct ArchiveView: View {
-	@AppStorage("Feather.compressionLevel") private var _compressionLevel: Int = ZipCompression.DefaultCompression.rawValue
+	@AppStorage("Feather.compressionLevel") private var _compressionLevel: Int = 2 // allCases 索引，2 = DefaultCompression
 	@AppStorage("Feather.useShareSheetForArchiving") private var _useShareSheet: Bool = false
 	
 	// MARK: Body
@@ -19,8 +19,8 @@ struct ArchiveView: View {
 		NBList(.localized("Archive & Compression")) {
 			NBSection("匯出封存") {
 				Picker(.localized("Compression Level"), systemImage: "archivebox", selection: $_compressionLevel) {
-					ForEach(ZipCompression.allCases, id: \.rawValue) { level in
-						Text(level.label).tag(level)
+					ForEach(Array(ZipCompression.allCases.enumerated()), id: \.offset) { index, level in
+						Text(level.label).tag(index)
 					}
 				}
 				Toggle(.localized("Show Sheet when Exporting"), systemImage: "square.and.arrow.up", isOn: $_useShareSheet)

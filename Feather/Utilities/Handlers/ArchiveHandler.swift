@@ -65,6 +65,9 @@ final class ArchiveHandler: NSObject {
 				})
 			
 			try FileManager.default.moveItem(at: zipUrl, to: ipaUrl)
+			let size = (try? FileManager.default.attributesOfItem(atPath: ipaUrl.path)[.size] as? NSNumber)?.int64Value ?? 0
+			let mb = Double(size) / 1_048_576
+			AppLog.write("打包完成，IPA 大小 \(String(format: "%.1f", mb)) MB（壓縮：\(ZipCompression.allCases[ArchiveHandler.getCompressionLevel()].label)）", category: "打包")
 			return ipaUrl
 		}.value
 	}
@@ -87,7 +90,18 @@ final class ArchiveHandler: NSObject {
 		return dest
 	}
 	
+	/// 回傳 ZipCompression.allCases 的索引。未設定過預設 DefaultCompression（deflate），
+	/// 不可用 integer(forKey:) 預設 0，否則會變成 NoCompression 打包膨脹數倍。
 	static func getCompressionLevel() -> Int {
-		UserDefaults.standard.integer(forKey: "Feather.compressionLevel")
+		let defaults = UserDefaults.standard
+		guard defaults.object(forKey: "Feather.compressionLevel") != nil else {
+			return ZipCompression.allCases.firstIndex(of: .DefaultCompression) ?? 2
+		}
+		let stored = defaults.integer(forKey: "Feather.compressionLevel")
+		// 舊版存的是 rawValue（DefaultCompression = -1、BestCompression = 9），換算回索引
+		if let match = ZipCompression.allCases.firstIndex(where: { $0.rawValue == stored }) {
+			return match
+		}
+		return min(max(stored, 0), ZipCompression.allCases.count - 1)
 	}
 }
