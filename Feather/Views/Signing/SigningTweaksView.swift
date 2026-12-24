@@ -277,8 +277,8 @@ extension SigningTweaksView {
 
 				_multiSelect(
 					title: "依賴框架注入",
-					description: "勾選要一併作為注入目標的依賴 framework；不勾選＝自動判定，只注入主程式。",
-					autoSummary: "自動判定，不需設定（未勾選，只注入主程式）",
+					description: "依賴會自動判斷：插件依賴的 framework／dylib 需要寫入時自動寫，不需要不寫。不勾選就是全自動；勾選是手動指定額外注入目標。",
+					autoSummary: "自動判定，不需設定（依賴需要才自動寫入）",
 					names: _frameworkNames,
 					emptyText: "此 App 的 Frameworks 資料夾內沒有 .framework。",
 					selection: $options.dependencyFrameworkTargets,
@@ -288,14 +288,14 @@ extension SigningTweaksView {
 				_optionToggle(
 					"注入 deb 內的 framework",
 					systemImage: "shippingbox",
-					description: "deb 內若含 .framework，一併注入 App 的 Frameworks 資料夾。預設只萃取 dylib 與 .bundle。",
+					description: "預設自動判斷：deb 內的 .framework 被插件依賴才自動注入，沒被依賴不注入。開啟＝不管需不需要全部注入。",
 					isOn: $options.injectDebFrameworks
 				)
 
 				_optionToggle(
 					"CydiaSubstrate 全域重寫",
 					systemImage: "arrow.triangle.2.circlepath",
-					description: "把所有 dylib 對 CydiaSubstrate 的依賴路徑全域重寫為 App 內的 substrate 路徑。預設只做必要的重寫，插件找不到 substrate 時再開。",
+					description: "預設自動判斷：插件硬連結舊 Substrate／/Library/Frameworks 路徑、App 內有對應檔案時自動改 @rpath。開啟＝連 App 既有檔案一起全域重寫。",
 					isOn: $options.substrateRewriteAll
 				)
 

@@ -4,7 +4,7 @@
 //
 //  Created by samara on 14.04.2025.
 //
-//  SSign v1.4 組D：簽名工作區照 LCSign 流程重做（資訊卡→注入→修改→進階摺疊→證書→開始簽名）。
+//  SSign v1.4.1：簽名工作區照 LCSign（資訊卡→修改（收合）→注入→進階摺疊→證書→開始簽名）。
 //  簽名引擎與證書檢查邏輯不動，只重組 View 層。
 //
 
@@ -25,6 +25,7 @@ struct SigningView: View {
 	@State private var _isImagePickerPresenting = false
 	@State private var _isSigning = false
 	@State private var _advancedExpanded = false
+	@State private var _customizationExpanded = false
 	@State private var _isCheckingCertificate = false
 	@State private var _showProgress = false
 	@State private var _logEntries: [SigningLogEntry] = []
@@ -57,11 +58,11 @@ struct SigningView: View {
 	var body: some View {
 		NBNavigationView("簽名工作區", displayMode: .inline) {
 			Form {
-				// LCSign 工作區流程：App 資訊卡 → 注入插件 → 修改
-				// → 進階（摺疊）→ 簽名證書 → 底部開始簽名
+				// LCSign 工作區流程：App 資訊卡 → 修改（預設收合，不常改不佔位置）
+				// → 注入插件 → 進階（摺疊）→ 簽名證書 → 底部開始簽名
 				_appInfoCard(for: app)
-				_injectionSection(for: app)
 				_customizationOptions(for: app)
+				_injectionSection(for: app)
 				_advancedSection(for: app)
 				_cert()
 			}
@@ -301,10 +302,23 @@ extension SigningView {
 		}
 	}
 
-	/// 修改：圖示／名稱／識別碼／版本，每列點進去改、改過會標示
+	/// 修改：移到注入插件上面、預設收合（LCSign 式，不常改不佔位置）；
+	/// 展開才顯示圖示／名稱／識別碼／版本，每列點進去改、改過會標示
 	@ViewBuilder
 	private func _customizationOptions(for app: AppInfoPresentable) -> some View {
-		NBSection("修改", systemName: "pencil.and.scribble") {
+		let modifiedCount = [
+			appIcon != nil,
+			_temporaryOptions.appName != nil && _temporaryOptions.appName != app.name,
+			_temporaryOptions.appIdentifier != nil && _temporaryOptions.appIdentifier != app.identifier,
+			_temporaryOptions.appVersion != nil && _temporaryOptions.appVersion != app.version
+		].filter { $0 }.count
+
+		NBSection(
+			"修改",
+			secondary: modifiedCount == 0 ? "未修改" : "已修改 \(modifiedCount) 項",
+			systemName: "pencil.and.scribble"
+		) {
+			DisclosureGroup(isExpanded: $_customizationExpanded) {
 			Menu {
 				Button("選擇 App 內替代圖示", systemImage: "app.dashed") { _isAltPickerPresenting = true }
 				Button("從檔案選擇圖示", systemImage: "folder") { _isFilePickerPresenting = true }
@@ -374,6 +388,16 @@ extension SigningView {
 					initialValue: _temporaryOptions.appVersion ?? (app.version ?? ""),
 					bindingValue: $_temporaryOptions.appVersion
 				)
+			}
+			} label: {
+				VStack(alignment: .leading, spacing: 2) {
+					Label("圖示／名稱／識別碼／版本", systemImage: "pencil.and.scribble")
+					Text(modifiedCount == 0 ? "不常需要改，點開才展開" : "已修改 \(modifiedCount) 項，點開查看或再改")
+						.font(.caption)
+						.foregroundStyle(.secondary)
+						.fixedSize(horizontal: false, vertical: true)
+						.padding(.leading, 40)
+				}
 			}
 		}
 	}

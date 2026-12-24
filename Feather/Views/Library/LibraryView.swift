@@ -3,7 +3,7 @@
 //  Feather
 //
 //  SSign v1.4 組D：專案頁（照 LCSign 工作區清單重做）。
-//  匯入 IPA 是頁面最上方的大入口；專案分「未簽名／已簽名」兩區，
+//  匯入收在右上角「＋」選單（不佔主畫面）；專案分「未簽名／已簽名」兩區，
 //  點卡片進簽名工作區。搜尋、編輯多選刪除、更新檢查與
 //  Feather.installApp／shareApp 通知交接維持原綁定。
 //
@@ -82,9 +82,6 @@ struct LibraryView: View {
 	var body: some View {
 		NBNavigationView("專案") {
 			NBListAdaptable {
-				if _hasAnyApp, !_editMode.isEditing {
-					_importSection
-				}
 
 				if
 					!_filteredImportedApps.isEmpty,
@@ -145,6 +142,24 @@ struct LibraryView: View {
 						_bulkDeleteSelectedApps()
 					}
 				} else {
+					ToolbarItem(placement: .topBarTrailing) {
+						Menu {
+							Button {
+								_isImportingPresenting = true
+							} label: {
+								Label("匯入 IPA", systemImage: "square.and.arrow.down")
+							}
+							Button {
+								_isDownloadingPresenting = true
+							} label: {
+								Label("從 URL 匯入", systemImage: "globe")
+							}
+						} label: {
+							Image(systemName: "plus")
+						}
+						.accessibilityLabel("匯入專案")
+					}
+
 					ToolbarItem(placement: .topBarTrailing) {
 						Button {
 							Task {
@@ -250,36 +265,6 @@ struct LibraryView: View {
 
 // MARK: - Extension: View
 extension LibraryView {
-	/// 匯入入口：頁面最上方的大按鈕，不藏在「＋」選單裡
-	@ViewBuilder
-	private var _importSection: some View {
-		NBSection("匯入", systemName: "square.and.arrow.down.on.square") {
-			Button {
-				_isImportingPresenting = true
-			} label: {
-				Label("匯入 IPA 建立專案", systemImage: "plus.circle.fill")
-					.font(.headline)
-					.frame(maxWidth: .infinity, alignment: .center)
-					.frame(minHeight: 32)
-			}
-			.buttonStyle(.borderedProminent)
-			.controlSize(.large)
-
-			HStack(spacing: 12) {
-				Button {
-					_isDownloadingPresenting = true
-				} label: {
-					Label("從 URL 匯入", systemImage: "globe")
-						.frame(maxWidth: .infinity, alignment: .center)
-				}
-				.buttonStyle(.bordered)
-				.controlSize(.large)
-			}
-		} footer: {
-			Text("匯入後點專案卡片進工作區：注入插件、修改名稱／識別碼／圖示，再簽名安裝。")
-		}
-	}
-
 	@ViewBuilder
 	private func _projectCell(_ app: AppInfoPresentable) -> some View {
 		LibraryCellView(

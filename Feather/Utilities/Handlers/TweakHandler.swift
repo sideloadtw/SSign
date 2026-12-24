@@ -24,6 +24,11 @@
 //  5. 注入後做 Mach-O 完整性檢查（唯讀解析）：主執行檔 header 可解析、
 //     load command 指向的注入檔案存在且權限 755；失敗丟 TweakHandlerError，
 //     由 SigningErrorMessages 轉繁中原因。每步都寫簽名日誌（onProgress＋AppLog）。
+//  依賴自動判斷（LCSign 式全自動，不跳設定）：加入插件後掃描每個插件的
+//  Mach-O 依賴（@rpath／框架／Substrate／絕對路徑），需要寫依賴就自動寫
+//  （deb 內被依賴的 framework 自動注入、依賴 load command 自動寫入主執行檔、
+//  舊 Substrate／/Library/Frameworks 路徑自動改 @rpath），不需要就不寫，
+//  每項判斷都寫簽名日誌。進階 Options 只是手動覆寫，不開也是正確行為。
 //  結合功能（Options 控制）：deb filter plist 配對擴充功能、依賴框架注入、
 //  擴充功能名單、依賴路徑編輯／新增、全域 Substrate 路徑重寫、
 //  根目錄重複 dylib 清理、rpath 檢查、新插件排最前、同名插件覆蓋更新。
@@ -60,6 +65,8 @@ class TweakHandler {
 	/// filter 配對到擴充功能的待注入清單（等全部檔案處理完、appex 都就位再注入）
 	private var _filterExtensionInjections: [(dylibName: String, bundleIDs: [String])] = []
 	private var _elleKitURL: URL?
+	/// deb 內 .framework 候選：先不注入，等掃完插件依賴、確定被需要才自動注入
+	private var _debFrameworkCandidates: [(url: URL, sourceName: String)] = []
 
 	private let _app: URL
 	private var _options: Options
@@ -232,6 +239,9 @@ class TweakHandler {
 			}
 		}
 
+		// 依賴自動判斷（一）：deb 內 framework 被插件依賴才注入
+		try await _autoInjectNeededDebFrameworks()
+
 		// deb filter plist 配對到的擴充功能（等 appex 都就位後再注入）
 		_injectFilterMatchedExtensions()
 
@@ -248,6 +258,8 @@ class TweakHandler {
 		// 根目錄重複 dylib 清理、rpath 檢查，最後才做完整性檢查
 		try _injectIntoDependencyFrameworks()
 		try _applyDependencyEdits()
+		// 依賴自動判斷（二）：掃描插件 Mach-O 依賴，需要寫就自動寫
+		try _autoResolveDependencies()
 		_cleanupRootDylibs()
 		_checkRpath()
 
@@ -708,7 +720,11 @@ class TweakHandler {
 					if deb.isInternalElleKit || _options.injectDebFrameworks {
 						addItem(frameworkURL)
 					} else {
+						// 不直接略過：先放候選，插件依賴掃描確定需要才自動注入
 						skippedFrameworks.append(frameworkURL.lastPathComponent)
+						if !_debFrameworkCandidates.contains(where: { $0.url.lastPathComponent == frameworkURL.lastPathComponent }) {
+							_debFrameworkCandidates.append((url: frameworkURL, sourceName: deb.sourceName))
+						}
 					}
 				}
 			}
@@ -718,7 +734,7 @@ class TweakHandler {
 			let frameworkNames = items.filter { $0.url.pathExtension.lowercased() == "framework" }.map { $0.url.lastPathComponent }
 			_log("萃取結果（\(deb.sourceName)）：dylib \(dylibNames.count) 個\(dylibNames.isEmpty ? "" : "（\(dylibNames.joined(separator: "、"))）")、.bundle \(bundleNames.count) 個\(bundleNames.isEmpty ? "" : "（\(bundleNames.joined(separator: "、"))）")\(frameworkNames.isEmpty ? "" : "、framework \(frameworkNames.joined(separator: "、"))")")
 			if !skippedFrameworks.isEmpty {
-				_log("萃取：依預設略過 deb 內 .framework（只注入 dylib＋.bundle；進階開啟 injectDebFrameworks 才注入）：\(skippedFrameworks.joined(separator: "、"))")
+				_log("萃取：deb 內 .framework 先列為依賴候選（\(skippedFrameworks.joined(separator: "、"))），掃描插件依賴後需要才自動注入、不需要不注入")
 			}
 			if skippedOtherCount > 0 {
 				_log("萃取：略過 deb 內其他檔案 \(skippedOtherCount) 個（不放入 App）")
@@ -1044,6 +1060,165 @@ class TweakHandler {
 			}
 		}
 		_log("全域 Substrate 重寫：完成，共重寫 \(rewrittenCount) 處")
+	}
+
+	// MARK: - 依賴自動判斷（LCSign 式全自動）
+
+	/// 本次注入的全部 Mach-O 執行檔（dylib／framework／只進擴充的／appex）
+	private func _injectedExecutables() -> [(url: URL, displayName: String)] {
+		var result: [(url: URL, displayName: String)] = []
+		var seen: Set<String> = []
+		for load in _injectedLoads + _injectedStandaloneFiles where !seen.contains(load.fileURL.path) {
+			seen.insert(load.fileURL.path)
+			result.append((load.fileURL, load.displayName))
+		}
+		for appexURL in _injectedAppex {
+			if let executable = Bundle(url: appexURL)?.executableURL, !seen.contains(executable.path) {
+				seen.insert(executable.path)
+				result.append((executable, appexURL.lastPathComponent))
+			}
+		}
+		return result
+	}
+
+	/// deb 內 framework：掃描已注入插件的依賴，被依賴（@rpath／絕對路徑指向它）
+	/// 才自動注入；沒被依賴就不注入（維持只取 dylib＋.bundle 的預設）。
+	private func _autoInjectNeededDebFrameworks() async throws {
+		guard !_debFrameworkCandidates.isEmpty else { return }
+
+		var dependencyPaths: [String] = []
+		for executable in _injectedExecutables() {
+			if let info = try? _parseMachO(at: executable.url) {
+				dependencyPaths.append(contentsOf: info.loadPaths)
+			}
+		}
+
+		for candidate in _debFrameworkCandidates {
+			let frameworkName = candidate.url.lastPathComponent
+			let needed = dependencyPaths.contains { $0.contains("/\(frameworkName)/") || $0.hasSuffix("/\(frameworkName)") }
+			if needed {
+				_log("依賴自動判斷：插件依賴 deb 內的 \(frameworkName)，自動注入（來源：\(candidate.sourceName)）")
+				try await _handleFramework(at: candidate.url, sourceName: candidate.sourceName)
+			} else {
+				_log("依賴自動判斷：沒有插件依賴 deb 內的 \(frameworkName)，不注入")
+			}
+		}
+		_debFrameworkCandidates.removeAll()
+	}
+
+	/// 掃描每個插件的 Mach-O 依賴並自動處理：
+	/// - 系統依賴（/usr/lib、/System）：不需要寫，略過
+	/// - 舊 Substrate／/Library/Frameworks 絕對路徑：App 內有對應 framework 就改 @rpath
+	/// - @rpath／@executable_path 依賴：檔案在 App 內、主執行檔還沒載入它
+	///   → 自動把依賴 load command 寫入主執行檔；已載入就不重複寫
+	/// - App 內找不到的依賴：日誌警告，不假裝處理
+	private func _autoResolveDependencies() throws {
+		let executables = _injectedExecutables()
+		guard !executables.isEmpty else { return }
+		guard let appExecutable = Bundle(url: _app)?.executableURL else {
+			throw TweakHandlerError.missingFile("App 主執行檔")
+		}
+
+		_log("依賴自動判斷：掃描 \(executables.count) 個插件的 Mach-O 依賴…")
+		var writtenCount = 0
+		var skippedCount = 0
+		var missingCount = 0
+
+		for executable in executables {
+			guard let info = try? _parseMachO(at: executable.url) else {
+				_log("依賴自動判斷：\(executable.displayName) Mach-O 無法解析，略過依賴掃描")
+				continue
+			}
+
+			for dependency in info.loadPaths {
+				// 系統依賴不需要寫
+				if dependency.hasPrefix("/usr/lib/") || dependency.hasPrefix("/System/") {
+					skippedCount += 1
+					continue
+				}
+				// 插件自己的 install name 不是依賴
+				if dependency.hasSuffix("/\(executable.url.lastPathComponent)")
+					&& (dependency.hasPrefix("@rpath/") || dependency.hasPrefix("@executable_path/")) {
+					continue
+				}
+
+				// 舊絕對路徑（Substrate 已在注入時處理；這裡處理其他 /Library/Frameworks）
+				if dependency.hasPrefix("/Library/Frameworks/") || dependency.hasPrefix("/var/jb/Library/Frameworks/") {
+					let relative = dependency
+						.replacingOccurrences(of: "/var/jb/Library/Frameworks/", with: "")
+						.replacingOccurrences(of: "/Library/Frameworks/", with: "")
+					let inApp = _app.appendingPathComponent("Frameworks").appendingPathComponent(relative)
+					if _fileManager.fileExists(atPath: inApp.path) {
+						let newPath = "@rpath/\(relative)"
+						if Zsign.changeDylibPath(appExecutable: executable.url.path, for: dependency, with: newPath) {
+							writtenCount += 1
+							_log("依賴自動判斷：\(executable.displayName) 依賴 \(dependency)，App 內有對應檔案，已改為 \(newPath)")
+						} else {
+							missingCount += 1
+							_log("警告：\(executable.displayName) 依賴路徑 \(dependency) 改寫失敗，開啟時可能閃退")
+						}
+					} else {
+						missingCount += 1
+						_log("警告：\(executable.displayName) 依賴 \(dependency)，App 內找不到對應檔案，開啟時可能閃退")
+					}
+					continue
+				}
+
+				// @rpath／@executable_path／@loader_path：解析 App 內實際檔案
+				let resolved = _resolveDependencyInApp(dependency, loaderURL: executable.url)
+				guard let resolved else {
+					if dependency.hasPrefix("@") {
+						missingCount += 1
+						_log("警告：\(executable.displayName) 依賴 \(dependency)，App 內找不到，開啟時可能閃退")
+					}
+					continue
+				}
+
+				// 依賴檔案在 App 內：主執行檔已載入就不重複寫，沒載入就自動寫入
+				let mainInfo = try _parseMachO(at: appExecutable)
+				let dependencyName = resolved.lastPathComponent
+				let alreadyLoaded = mainInfo.loadPaths.contains {
+					$0.hasSuffix("/\(dependencyName)") || $0 == dependency
+				}
+				if alreadyLoaded {
+					skippedCount += 1
+					_log("依賴自動判斷：\(executable.displayName) 依賴 \(dependencyName)，主執行檔已載入，不需要重複寫")
+					continue
+				}
+
+				let relativeToApp = resolved.path.replacingOccurrences(of: _app.path + "/", with: "")
+				let loadPath = "@executable_path/\(relativeToApp)"
+				guard Zsign.injectDyLib(appExecutable: appExecutable.path, with: loadPath) else {
+					throw TweakHandlerError.injectionFailed("依賴 \(dependencyName)（\(executable.displayName) 需要）")
+				}
+				writtenCount += 1
+				_log("依賴自動判斷：\(executable.displayName) 依賴 \(dependencyName)，已自動寫入主執行檔 load command（\(loadPath)）")
+			}
+		}
+
+		_log("依賴自動判斷完成：自動寫入 \(writtenCount) 處、不需要寫 \(skippedCount) 處\(missingCount > 0 ? "、找不到依賴 \(missingCount) 處（見上方警告）" : "")")
+	}
+
+	/// 把 @rpath／@executable_path／@loader_path 依賴解析成 App 內實際檔案；
+	/// @rpath 依序找 Frameworks/ 與 App 根目錄。找不到回 nil。
+	private func _resolveDependencyInApp(_ dependency: String, loaderURL: URL) -> URL? {
+		let candidates: [URL]
+		if dependency.hasPrefix("@rpath/") {
+			let relative = String(dependency.dropFirst("@rpath/".count))
+			candidates = [
+				_app.appendingPathComponent("Frameworks").appendingPathComponent(relative),
+				_app.appendingPathComponent(relative)
+			]
+		} else if dependency.hasPrefix("@executable_path/") {
+			let relative = String(dependency.dropFirst("@executable_path/".count))
+			candidates = [_app.appendingPathComponent(relative)]
+		} else if dependency.hasPrefix("@loader_path/") {
+			let relative = String(dependency.dropFirst("@loader_path/".count))
+			candidates = [loaderURL.deletingLastPathComponent().appendingPathComponent(relative)]
+		} else {
+			return nil
+		}
+		return candidates.first { _fileManager.fileExists(atPath: $0.path) }
 	}
 
 	// 清理根目錄與 Frameworks/ 同名重複的 dylib 殘留；
