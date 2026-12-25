@@ -138,6 +138,9 @@ final class SigningHandler: NSObject {
 			}
 		}
 		
+		// SSign v1.4.9: 簽名前 strip 主執行檔與 framework 執行檔的 debug symbols，縮小上傳體積
+		_stripBinaries(for: movedAppPath)
+
 		if
 			_options.signingOption == .default,
 			appCertificate != nil
@@ -586,6 +589,29 @@ extension SigningHandler {
 		_options.appEntitlementsFile = tempEntitlementsURL
 	}
 	
+
+	private func _stripBinaries(for app: URL) {
+		var targets: [URL] = []
+		if let exec = Bundle(url: app)?.executableURL { targets.append(exec) }
+		let frameworks = app.appendingPathComponent("Frameworks")
+		if let items = try? _fileManager.contentsOfDirectory(at: frameworks, includingPropertiesForKeys: nil) {
+			for item in items where item.pathExtension == "framework" {
+				if let exec = Bundle(url: item)?.executableURL { targets.append(exec) }
+			}
+		}
+		var before: Int64 = 0
+		var saved: Int64 = 0
+		for target in targets {
+			let size = (try? _fileManager.attributesOfItem(atPath: target.path)[.size] as? NSNumber)?.int64Value ?? 0
+			before += size
+			saved += LCStripMachO(target.path).int64Value
+		}
+		if before > 0 {
+			let mb = { (v: Int64) in String(format: "%.1f", Double(v) / 1_048_576) }
+			_log("Strip 執行檔：\(mb(before)) MB → \(mb(before - saved)) MB（省 \(mb(saved)) MB）")
+		}
+	}
+
 	private func _enumerateFiles(at base: URL, where predicate: (String) -> Bool) -> [URL] {
 		guard let fileEnum = _fileManager.enumerator(atPath: base.path) else {
 			return []

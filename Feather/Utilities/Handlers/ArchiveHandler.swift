@@ -108,7 +108,7 @@ final class ArchiveHandler: NSObject {
 	/// SSign v1.4.5：存值若是 NoCompression（舊版預設 0 寫入）一律當 DefaultCompression，
 	/// 無壓縮打包 TikTok 533MB、上傳極慢，不再允許；速度／預設／最佳照常。
 	static func getCompressionLevel() -> Int {
-		let defaultIndex = ZipCompression.allCases.firstIndex(of: .BestSpeed) ?? 1
+		let defaultIndex = ZipCompression.allCases.firstIndex(of: .BestCompression) ?? 3
 		let defaults = UserDefaults.standard
 		guard defaults.object(forKey: "Feather.compressionLevel") != nil else {
 			return defaultIndex
@@ -121,7 +121,9 @@ final class ArchiveHandler: NSObject {
 		} else {
 			resolved = min(max(stored, 0), ZipCompression.allCases.count - 1)
 		}
-		return (ZipCompression.allCases[resolved] == .NoCompression || ZipCompression.allCases[resolved] == .DefaultCompression) ? defaultIndex : resolved
+		// SSign v1.4.9: 一律 BestCompression（串流分塊壓，上傳體積最小優先）
+		_ = resolved
+		return defaultIndex
 	}
 }
 

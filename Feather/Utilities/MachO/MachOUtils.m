@@ -243,3 +243,144 @@ bad:
 	close(fd);
 	return resultXML;
 }
+
+// SSign: strip debug symbols (symtab/strtab) before signing to shrink IPA.
+// Conservative: only when symtab+strtab sit at the end of __LINKEDIT (code
+// signature after them is preserved and shifted). Returns bytes saved, 0 if skipped.
+static NSData *LCStripSlice(NSData *slice, uint64_t *savedOut) {
+	*savedOut = 0;
+	if (slice.length < sizeof(struct mach_header_64)) return nil;
+	NSMutableData *data = [slice mutableCopy];
+	uint8_t *base = data.mutableBytes;
+	struct mach_header_64 *header = (struct mach_header_64 *)base;
+	if (header->magic != MH_MAGIC_64) return nil;
+	if (header->sizeofcmds > slice.length - sizeof(struct mach_header_64)) return nil;
+
+	struct symtab_command *sym = NULL;
+	struct dysymtab_command *dysym = NULL;
+	struct linkedit_data_command *cs = NULL;
+	struct segment_command_64 *linkedit = NULL;
+	size_t off = sizeof(struct mach_header_64);
+	size_t end = off + header->sizeofcmds;
+	NSMutableArray<NSValue *> *linkeditCmds = [NSMutableArray array];
+	for (uint32_t i = 0; i < header->ncmds; i++) {
+		if (off + sizeof(struct load_command) > end) return nil;
+		struct load_command *cmd = (struct load_command *)(base + off);
+		if (cmd->cmdsize < sizeof(struct load_command) || off + cmd->cmdsize > end) return nil;
+		switch (cmd->cmd) {
+			case LC_SYMTAB: sym = (struct symtab_command *)cmd; break;
+			case LC_DYSYMTAB: dysym = (struct dysymtab_command *)cmd; break;
+			case LC_CODE_SIGNATURE: cs = (struct linkedit_data_command *)cmd; break;
+			case LC_SEGMENT_64: {
+				struct segment_command_64 *seg = (struct segment_command_64 *)cmd;
+				if (strcmp(seg->segname, "__LINKEDIT") == 0) linkedit = seg;
+				break;
+			}
+			case LC_FUNCTION_STARTS: case LC_DATA_IN_CODE: case LC_DYLD_CODE_SIGN_DRS:
+			case LC_LINKER_OPTIMIZATION_HINT: case LC_DYLD_EXPORTS_TRIE: case LC_DYLD_CHAINED_FIXUPS:
+				[linkeditCmds addObject:[NSValue valueWithPointer:cmd]];
+				break;
+			default: break;
+		}
+		off += cmd->cmdsize;
+	}
+	if (!sym || !linkedit || sym->nsyms == 0 || sym->symoff == 0) return nil;
+	uint64_t stripStart = sym->symoff;
+	uint64_t stripEnd = (uint64_t)sym->stroff + sym->strsize;
+	if (stripEnd <= stripStart || stripEnd > slice.length) return nil;
+	if (stripStart < linkedit->fileoff) return nil;
+	if (cs && cs->dataoff < stripEnd) return nil;
+	for (NSValue *v in linkeditCmds) {
+		struct linkedit_data_command *c = v.pointerValue;
+		if (c->dataoff < stripEnd && (uint64_t)c->dataoff + c->datasize > stripStart) return nil;
+	}
+	uint64_t removed = stripEnd - stripStart;
+	NSMutableData *out = [NSMutableData dataWithBytes:base length:(NSUInteger)stripStart];
+	[out appendBytes:base + stripEnd length:slice.length - (NSUInteger)stripEnd];
+	// fix up commands in the new buffer (same offsets for header region)
+	uint8_t *nb = out.mutableBytes;
+	size_t noff = sizeof(struct mach_header_64);
+	for (uint32_t i = 0; i < header->ncmds; i++) {
+		struct load_command *cmd = (struct load_command *)(nb + noff);
+		switch (cmd->cmd) {
+			case LC_SYMTAB: {
+				struct symtab_command *s = (struct symtab_command *)cmd;
+				s->symoff = 0; s->nsyms = 0; s->stroff = 0; s->strsize = 0;
+				break;
+			}
+			case LC_DYSYMTAB: {
+				struct dysymtab_command *d = (struct dysymtab_command *)cmd;
+				memset((uint8_t *)d + 8, 0, sizeof(*d) - 8);
+				break;
+			}
+			case LC_CODE_SIGNATURE: {
+				struct linkedit_data_command *c = (struct linkedit_data_command *)cmd;
+				if (c->dataoff >= stripEnd) c->dataoff -= (uint32_t)removed;
+				break;
+			}
+			case LC_SEGMENT_64: {
+				struct segment_command_64 *seg = (struct segment_command_64 *)cmd;
+				if (strcmp(seg->segname, "__LINKEDIT") == 0) {
+					seg->filesize -= removed;
+					seg->vmsize = (seg->filesize + 0x3FFF) & ~0x3FFFULL;
+				}
+				break;
+			}
+			default: break;
+		}
+		noff += cmd->cmdsize;
+	}
+	*savedOut = removed;
+	return out;
+}
+
+NSNumber *LCStripMachO(const char *path) {
+	@autoreleasepool {
+		NSString *p = [NSString stringWithUTF8String:path];
+		NSData *orig = [NSData dataWithContentsOfFile:p];
+		if (!orig || orig.length < sizeof(uint32_t)) return @0;
+		uint32_t magic = *(const uint32_t *)orig.bytes;
+		uint64_t totalSaved = 0;
+		NSData *result = nil;
+		if (magic == MH_MAGIC_64) {
+			result = LCStripSlice(orig, &totalSaved);
+			if (!result) return @0;
+		} else if (magic == FAT_CIGAM || magic == FAT_MAGIC) {
+			if (orig.length < sizeof(struct fat_header)) return @0;
+			struct fat_header *fat = (struct fat_header *)orig.bytes;
+			uint32_t nfat = OSSwapBigToHostInt32(fat->nfat_arch);
+			if (nfat == 0 || sizeof(struct fat_header) + nfat * sizeof(struct fat_arch) > orig.length) return @0;
+			NSMutableData *out = [NSMutableData dataWithLength:sizeof(struct fat_header) + nfat * sizeof(struct fat_arch)];
+			struct fat_header *ofat = out.mutableBytes;
+			ofat->magic = htonl(FAT_MAGIC);
+			ofat->nfat_arch = htonl(nfat);
+			struct fat_arch *archs = (struct fat_arch *)((uint8_t *)orig.bytes + sizeof(struct fat_header));
+			for (uint32_t i = 0; i < nfat; i++) {
+				uint32_t soff = OSSwapBigToHostInt32(archs[i].offset);
+				uint32_t ssize = OSSwapBigToHostInt32(archs[i].size);
+				uint32_t align = OSSwapBigToHostInt32(archs[i].align);
+				if (soff + ssize > orig.length) return @0;
+				NSData *slice = [orig subdataWithRange:NSMakeRange(soff, ssize)];
+				uint64_t saved = 0;
+				NSData *stripped = LCStripSlice(slice, &saved);
+				if (stripped) { slice = stripped; totalSaved += saved; }
+				uint64_t alignment = 1ULL << (align > 24 ? 24 : align);
+				NSUInteger pad = (NSUInteger)((alignment - (out.length % alignment)) % alignment);
+				[out increaseLengthBy:pad];
+				struct fat_arch *oa = (struct fat_arch *)((uint8_t *)out.mutableBytes + sizeof(struct fat_header) + i * sizeof(struct fat_arch));
+				oa->cputype = archs[i].cputype;
+				oa->cpusubtype = archs[i].cpusubtype;
+				oa->offset = htonl((uint32_t)out.length);
+				oa->size = htonl((uint32_t)slice.length);
+				oa->align = archs[i].align;
+				[out appendData:slice];
+			}
+			if (totalSaved == 0) return @0;
+			result = out;
+		} else {
+			return @0;
+		}
+		if (![result writeToFile:p atomically:NO]) return @0;
+		return @(totalSaved);
+	}
+}
