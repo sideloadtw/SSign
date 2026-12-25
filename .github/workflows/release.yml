@@ -5,13 +5,25 @@ on:
     tags:
       - v*
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Runner label
+        required: true
+        default: macos-15
+        type: choice
+        options:
+          - macos-15
+          - macos-26
+          - macos-latest
+          - macos-14
+          - macos-15-intel
 
 env:
   VERSION: ${{ github.ref_name }}
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -20,7 +32,12 @@ jobs:
 
       - name: Prepare dependencies (Xcode)
         run: |
-          ls /Applications | grep Xcode; sudo xcode-select -s $(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          ls /Applications | grep Xcode || true
+          XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -z "$XCODE" ]; then XCODE=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1); fi
+          echo "Selected: $XCODE"
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
 
       - name: Build
         run: |
