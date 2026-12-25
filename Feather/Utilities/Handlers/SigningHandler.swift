@@ -138,8 +138,7 @@ final class SigningHandler: NSObject {
 			}
 		}
 		
-		// SSign v1.4.9: 簽名前 strip 主執行檔與 framework 執行檔的 debug symbols，縮小上傳體積
-		_stripBinaries(for: movedAppPath)
+		// SSign v1.5.1: 移除 strip（只省 2MB 浪費 3 秒）
 
 		if
 			_options.signingOption == .default,

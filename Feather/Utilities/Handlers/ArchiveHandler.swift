@@ -9,6 +9,7 @@ import Foundation
 import UIKit.UIApplication
 import Zip
 import Compression
+import zlib
 import SwiftUI
 import IDeviceSwift
 
@@ -46,7 +47,7 @@ final class ArchiveHandler: NSObject {
 	}
 	
 	func archive() async throws -> URL {
-		return try await Task.detached(priority: .background) { [self] in
+		return try await Task.detached(priority: .userInitiated) { [self] in
 			guard let payloadUrl = await self._payloadUrl else {
 				throw SigningFileHandlerError.appNotFound
 			}
@@ -108,7 +109,7 @@ final class ArchiveHandler: NSObject {
 	/// SSign v1.4.5：存值若是 NoCompression（舊版預設 0 寫入）一律當 DefaultCompression，
 	/// 無壓縮打包 TikTok 533MB、上傳極慢，不再允許；速度／預設／最佳照常。
 	static func getCompressionLevel() -> Int {
-		let defaultIndex = ZipCompression.allCases.firstIndex(of: .BestCompression) ?? 3
+		let defaultIndex = ZipCompression.allCases.firstIndex(of: .BestSpeed) ?? 1
 		let defaults = UserDefaults.standard
 		guard defaults.object(forKey: "Feather.compressionLevel") != nil else {
 			return defaultIndex
@@ -121,7 +122,7 @@ final class ArchiveHandler: NSObject {
 		} else {
 			resolved = min(max(stored, 0), ZipCompression.allCases.count - 1)
 		}
-		// SSign v1.4.9: 一律 BestCompression（串流分塊壓，上傳體積最小優先）
+		// SSign v1.5.1: 一律 BestSpeed（LCSign 快速 566MB/11.8s，更小太慢）
 		_ = resolved
 		return defaultIndex
 	}
@@ -359,26 +360,19 @@ enum SSignZipWriter {
 		let writer = try FileHandle(forWritingTo: temp)
 		defer { try? writer.close() }
 
-		var stream = compression_stream(
-			dst_ptr: UnsafeMutablePointer<UInt8>(bitPattern: 1)!,
-			dst_size: 0,
-			src_ptr: UnsafeMutablePointer<UInt8>(bitPattern: 1)!,
-			src_size: 0,
-			state: nil)
-		guard compression_stream_init(&stream, COMPRESSION_STREAM_ENCODE, COMPRESSION_ZLIB)
-			== COMPRESSION_STATUS_OK else {
+		// SSign v1.5.1: zlib deflate level 1（BestSpeed），Compression framework 無等級控制太慢
+		var zstream = z_stream()
+		guard deflateInit2_(&zstream, 1, Z_DEFLATED, -15, 8, 0, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else {
 			throw _error("壓縮器初始化失敗")
 		}
-		defer { compression_stream_destroy(&stream) }
-
+		defer { deflateEnd(&zstream) }
 		var crc: UInt32 = 0xFFFF_FFFF
 		var size: Int64 = 0
 		var compressedSize: Int64 = 0
-		var dstBuffer = [UInt8](repeating: 0, count: 262_144)
+		var dstBuffer = [UInt8](repeating: 0, count: 1_048_576)
 		var finished = false
-
 		while !finished {
-			let chunk = try reader.read(upToCount: 262_144) ?? Data()
+			let chunk = try reader.read(upToCount: 1_048_576) ?? Data()
 			let isLast = chunk.isEmpty
 			if !chunk.isEmpty {
 				crc = _crc32Update(crc, chunk)
@@ -387,34 +381,23 @@ enum SSignZipWriter {
 			}
 			var srcBytes = [UInt8](chunk)
 			let srcCount = srcBytes.count
-			let flags: Int32 = isLast ? 1 : 0 // COMPRESSION_STREAM_FINALIZE
-			var consumedTotal = 0
+			srcBytes.withUnsafeMutableBufferPointer { srcBuf in
+				zstream.next_in = srcBuf.baseAddress
+				zstream.avail_in = uInt(srcCount)
+			}
 			repeat {
-				let status: compression_status = srcBytes.withUnsafeMutableBufferPointer { srcBuf in
-					dstBuffer.withUnsafeMutableBufferPointer { dstBuf in
-						stream.src_ptr = UnsafePointer(srcBuf.baseAddress!.advanced(by: consumedTotal))
-						stream.src_size = srcCount - consumedTotal
-						stream.dst_ptr = dstBuf.baseAddress!
-						stream.dst_size = dstBuf.count
-						return compression_stream_process(&stream, flags)
-					}
+				let produced: Int = dstBuffer.withUnsafeMutableBufferPointer { dstBuf in
+					zstream.next_out = dstBuf.baseAddress
+					zstream.avail_out = uInt(dstBuf.count)
+					let ret = deflate(&zstream, isLast ? Z_FINISH : Z_NO_FLUSH)
+					if ret == Z_STREAM_END { finished = true }
+					return dstBuf.count - Int(zstream.avail_out)
 				}
-				consumedTotal = srcCount - stream.src_size
-				let produced = dstBuffer.count - stream.dst_size
 				if produced > 0 {
 					try writer.write(contentsOf: Data(dstBuffer[0..<produced]))
 					compressedSize += Int64(produced)
 				}
-				if status == COMPRESSION_STATUS_END {
-					finished = true
-				} else if status != COMPRESSION_STATUS_OK {
-					throw _error("壓縮失敗（\(source.lastPathComponent)）")
-				}
-			} while stream.src_size > 0 || (isLast && !finished)
-			if isLast && !finished && stream.dst_size != 0 {
-				// FINALIZE 已處理完卻沒 END 視為完成，避免無限迴圈
-				finished = true
-			}
+			} while zstream.avail_in > 0 || (isLast && !finished)
 		}
 		return (crc ^ 0xFFFF_FFFF, size, compressedSize)
 	}
