@@ -495,6 +495,13 @@ enum InstallNodeManager {
 		let manifest_url: String
 		let ipa_url: String
 	}
+	private struct MultipartResponse: Decodable {
+		let part_urls: [String]
+		let complete_url: String
+		let manifest_put_url: String
+		let manifest_url: String
+		let ipa_url: String
+	}
 
 	/// v1.5.2 R2 預設節點：向新加坡取 presigned URL，IPA 直傳 R2
 	/// （台灣邊緣），manifest 一併放 R2 公開網址，itms 直接彈窗。
@@ -505,6 +512,15 @@ enum InstallNodeManager {
 	) async throws -> URL {
 		guard let fileSize = _fileSize(ipaURL), fileSize > 0 else {
 			throw InstallNodeError.uploadFailed("IPA 檔案不存在或為空")
+		}
+		// v1.5.3：大檔走 R2 multipart 6 路平行，失敗退回單一 PUT
+		if fileSize > 32 * 1024 * 1024 {
+			do {
+				return try await _uploadR2Multipart(ipaURL: ipaURL, fileSize: fileSize, bundleId: bundleId, version: version, title: title, to: nodeBaseURL, onProgress: onProgress)
+			} catch {
+				if let e = error as? InstallNodeError, case .uploadFailed(let d) = e, d.contains("Token") { throw error }
+				onProgress?(0, fileSize)
+			}
 		}
 		var request = URLRequest(url: nodeBaseURL.appendingPathComponent("presign"))
 		request.httpMethod = "POST"
@@ -549,6 +565,64 @@ enum InstallNodeManager {
 		mput.setValue("text/xml; charset=utf-8", forHTTPHeaderField: "Content-Type")
 		let (_, mResponse) = try await URLSession.shared.upload(for: mput, from: Data(plist.utf8))
 		try _checkHTTP(mResponse, action: "R2 manifest 上傳")
+		return manifestURL
+	}
+
+
+	private static func _uploadR2Multipart(ipaURL: URL, fileSize: Int64, bundleId: String, version: String, title: String, to nodeBaseURL: URL, onProgress: (@Sendable (Int64, Int64) -> Void)?) async throws -> URL {
+		let partSize = 16 * 1024 * 1024
+		let parts = Int((fileSize + Int64(partSize) - 1) / Int64(partSize))
+		var request = URLRequest(url: nodeBaseURL.appendingPathComponent("presign-multipart"))
+		request.httpMethod = "POST"; request.timeoutInterval = 30
+		request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+		let token = InstallNodeSettings.token
+		if !token.isEmpty { request.setValue(token, forHTTPHeaderField: "X-SSign-Token") }
+		request.httpBody = try JSONSerialization.data(withJSONObject: ["parts": parts])
+		let (data, response) = try await URLSession.shared.data(for: request)
+		try _checkHTTP(response, action: "取得 R2 分段連結")
+		guard let mp = try? JSONDecoder().decode(MultipartResponse.self, from: data), mp.part_urls.count == parts,
+		      let completeURL = URL(string: mp.complete_url), let manifestPut = URL(string: mp.manifest_put_url),
+		      let manifestURL = URL(string: mp.manifest_url)
+		else { throw InstallNodeError.badResponse("R2 multipart 回傳格式不正確") }
+		let runner = _ChunkUploadSession(totalBytes: fileSize, onProgress: onProgress)
+		defer { runner.invalidate() }
+		onProgress?(0, fileSize)
+		var etags: [Int: String] = [:]
+		let lock = NSLock()
+		try await withThrowingTaskGroup(of: Void.self) { group in
+			var next = 0
+			func add(_ i: Int) {
+				group.addTask {
+					let offset = Int64(i) * Int64(partSize)
+					let count = Int(min(Int64(partSize), fileSize - offset))
+					let chunk = try _readChunk(ipaURL: ipaURL, offset: offset, count: count)
+					guard let url = URL(string: mp.part_urls[i]) else { throw InstallNodeError.invalidNodeURL }
+					var put = URLRequest(url: url); put.httpMethod = "PUT"; put.timeoutInterval = 300
+					let (_, resp) = try await runner.upload(request: put, data: chunk)
+					try _checkHTTP(resp, action: "R2 分段上傳")
+					let etag = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "ETag") ?? ""
+					lock.lock(); etags[i] = etag; lock.unlock()
+				}
+			}
+			while next < min(6, parts) { add(next); next += 1 }
+			while try await group.next() != nil { if next < parts { add(next); next += 1 } }
+		}
+		var xml = "<CompleteMultipartUpload>"
+		for i in 0..<parts { xml += "<Part><PartNumber>\(i + 1)</PartNumber><ETag>\(etags[i] ?? "")</ETag></Part>" }
+		xml += "</CompleteMultipartUpload>"
+		var creq = URLRequest(url: completeURL); creq.httpMethod = "POST"; creq.timeoutInterval = 60
+		creq.setValue("application/xml", forHTTPHeaderField: "Content-Type")
+		let (cdata, cresp) = try await URLSession.shared.upload(for: creq, from: Data(xml.utf8))
+		try _checkHTTP(cresp, action: "R2 分段組裝")
+		if String(data: cdata, encoding: .utf8)?.contains("<Error>") == true {
+			throw InstallNodeError.uploadFailed("R2 分段組裝失敗")
+		}
+		let esc = { (v: String) in v.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;") }
+		let plist = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>items</key><array><dict><key>assets</key><array><dict><key>kind</key><string>software-package</string><key>url</key><string>\(esc(mp.ipa_url))</string></dict></array><key>metadata</key><dict><key>bundle-identifier</key><string>\(esc(bundleId))</string><key>bundle-version</key><string>\(esc(version))</string><key>kind</key><string>software</string><key>title</key><string>\(esc(title))</string></dict></dict></array></dict></plist>"
+		var mput = URLRequest(url: manifestPut); mput.httpMethod = "PUT"; mput.timeoutInterval = 30
+		mput.setValue("text/xml; charset=utf-8", forHTTPHeaderField: "Content-Type")
+		let (_, mresp) = try await URLSession.shared.upload(for: mput, from: Data(plist.utf8))
+		try _checkHTTP(mresp, action: "R2 manifest 上傳")
 		return manifestURL
 	}
 

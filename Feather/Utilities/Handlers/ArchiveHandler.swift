@@ -185,12 +185,29 @@ enum SSignZipWriter {
 			.appendingPathComponent(".ssign-zip-tmp-\(UUID().uuidString)")
 		defer { try? fm.removeItem(at: tempURL) }
 
+		// v1.5.3：deflate 檔案多執行緒平行預壓到各自暫存檔，再依序組裝
+		struct Prepared { let crc: UInt32; let size: Int64; let compressed: Int64; let temp: URL }
+		var prepared: [Int: Prepared] = [:]
+		let prepLock = NSLock()
+		let storeExts: Set<String> = ["png","jpg","jpeg","gif","mp4","mov","mp3","m4a","car","zip","ipa","webp","heic","woff","woff2"]
+		let deflateIdx = items.indices.filter { !items[$0].isDirectory && !items[$0].isSymlink && items[$0].size > 0 && !storeExts.contains(items[$0].url.pathExtension.lowercased()) }
+		var prepError: Error?
+		DispatchQueue.concurrentPerform(iterations: deflateIdx.count) { n in
+			let i = deflateIdx[n]
+			let tmp = destination.deletingLastPathComponent().appendingPathComponent(".ssign-zip-\(i)-\(UUID().uuidString)")
+			do {
+				let r = try _deflateFile(items[i].url, to: tmp, onChunk: { _ in })
+				prepLock.lock(); prepared[i] = Prepared(crc: r.crc, size: r.size, compressed: r.compressedSize, temp: tmp); prepLock.unlock()
+			} catch { prepLock.lock(); prepError = error; prepLock.unlock() }
+		}
+		if let prepError { throw prepError }
+		defer { for v in prepared.values { try? fm.removeItem(at: v.temp) } }
 		var entries: [CentralEntry] = []
 		var offset: UInt64 = 0
 		var processed: Int64 = 0
 		var lastPercent = -1
 
-		for item in items {
+		for (itemIndex, item) in items.enumerated() {
 			guard offset < 0xFFFF_FFFF else {
 				throw _error("打包後超過 4GB，暫不支援")
 			}
@@ -229,17 +246,20 @@ enum SSignZipWriter {
 				continue
 			}
 
-			// 一般檔案：先串流 deflate 到暫存檔，同時算 CRC 與原大小
-			let (crc, size, compressedSize) = try _deflateFile(
-				item.url, to: tempURL,
-				onChunk: { read in
-					let percent = totalBytes > 0
-						? Int(Double(processed + read) / Double(totalBytes) * 100) : 100
-					if percent != lastPercent {
-						lastPercent = percent
-						progress(min(1, Double(processed + read) / Double(max(totalBytes, 1))))
-					}
-				})
+			// v1.5.3：已壓縮格式直接 STORE（只算 CRC），不浪費 deflate
+			let ext = item.url.pathExtension.lowercased()
+			let storeOnly: Set<String> = ["png","jpg","jpeg","gif","mp4","mov","mp3","m4a","car","zip","ipa","webp","heic","woff","woff2"]
+			if storeOnly.contains(ext) || item.size == 0 {
+				let (crc, size) = try _crcFile(item.url)
+				offset += try _writeLocalHeader(out, name: item.name, method: 0, crc: crc, compressedSize: UInt32(size), size: UInt32(size), dosTime: dosTime, dosDate: dosDate)
+				try _copyFile(item.url, to: out)
+				offset += UInt64(size); processed += size
+				entries.append(CentralEntry(name: item.name, method: 0, crc: crc, compressedSize: UInt32(size), size: UInt32(size), offset: UInt32(entryOffset), externalAttrs: (UInt32(0o100000 | item.permissions) << 16), dosTime: dosTime, dosDate: dosDate))
+				continue
+			}
+			guard let prep = prepared[itemIndex] else { throw _error("打包預壓失敗") }
+			let (crc, size, compressedSize) = (prep.crc, prep.size, prep.compressed)
+			progress(min(1, Double(processed + size) / Double(max(totalBytes, 1))))
 			let useDeflate = size > 0 && compressedSize < size
 			let method: UInt16 = useDeflate ? 8 : 0
 			let storedSize = useDeflate ? compressedSize : size
@@ -247,7 +267,7 @@ enum SSignZipWriter {
 				out, name: item.name, method: method, crc: crc,
 				compressedSize: UInt32(storedSize), size: UInt32(size),
 				dosTime: dosTime, dosDate: dosDate)
-			try _copyFile(useDeflate ? tempURL : item.url, to: out)
+			try _copyFile(useDeflate ? prep.temp : item.url, to: out)
 			offset += UInt64(storedSize)
 			processed += size
 			let attrs = (UInt32(0o100000 | item.permissions) << 16)
@@ -366,7 +386,7 @@ enum SSignZipWriter {
 			throw _error("壓縮器初始化失敗")
 		}
 		defer { deflateEnd(&zstream) }
-		var crc: UInt32 = 0xFFFF_FFFF
+		var crc: UInt32 = 0
 		var size: Int64 = 0
 		var compressedSize: Int64 = 0
 		var dstBuffer = [UInt8](repeating: 0, count: 1_048_576)
@@ -375,15 +395,13 @@ enum SSignZipWriter {
 			let chunk = try reader.read(upToCount: 1_048_576) ?? Data()
 			let isLast = chunk.isEmpty
 			if !chunk.isEmpty {
-				crc = _crc32Update(crc, chunk)
+				crc = chunk.withUnsafeBytes { zlib.crc32(crc, $0.baseAddress?.assumingMemoryBound(to: Bytef.self), uInt(chunk.count)) }
 				size += Int64(chunk.count)
 				onChunk(size)
 			}
-			var srcBytes = [UInt8](chunk)
-			let srcCount = srcBytes.count
-			srcBytes.withUnsafeMutableBufferPointer { srcBuf in
-				zstream.next_in = srcBuf.baseAddress
-				zstream.avail_in = uInt(srcCount)
+			chunk.withUnsafeBytes { raw in
+				zstream.next_in = UnsafeMutablePointer(mutating: raw.baseAddress?.assumingMemoryBound(to: Bytef.self))
+				zstream.avail_in = uInt(chunk.count)
 			}
 			repeat {
 				let produced: Int = dstBuffer.withUnsafeMutableBufferPointer { dstBuf in
@@ -399,7 +417,17 @@ enum SSignZipWriter {
 				}
 			} while zstream.avail_in > 0 || (isLast && !finished)
 		}
-		return (crc ^ 0xFFFF_FFFF, size, compressedSize)
+		return (crc, size, compressedSize)
+	}
+
+	private static func _crcFile(_ source: URL) throws -> (UInt32, Int64) {
+		let reader = try FileHandle(forReadingFrom: source); defer { try? reader.close() }
+		var crc: UInt32 = 0; var size: Int64 = 0
+		while let chunk = try reader.read(upToCount: 4_194_304), !chunk.isEmpty {
+			crc = chunk.withUnsafeBytes { zlib.crc32(crc, $0.baseAddress?.assumingMemoryBound(to: Bytef.self), uInt(chunk.count)) }
+			size += Int64(chunk.count)
+		}
+		return (crc, size)
 	}
 
 	private static func _copyFile(_ source: URL, to out: FileHandle) throws {
