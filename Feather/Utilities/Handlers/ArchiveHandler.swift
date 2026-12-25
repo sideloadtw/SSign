@@ -384,19 +384,20 @@ enum SSignZipWriter {
 				onChunk(size)
 			}
 			var srcBytes = [UInt8](chunk)
+			let srcCount = srcBytes.count
 			let flags: Int32 = isLast ? 1 : 0 // COMPRESSION_STREAM_FINALIZE
 			var consumedTotal = 0
 			repeat {
 				let status: compression_status = srcBytes.withUnsafeMutableBufferPointer { srcBuf in
 					dstBuffer.withUnsafeMutableBufferPointer { dstBuf in
 						stream.src_ptr = UnsafePointer(srcBuf.baseAddress!.advanced(by: consumedTotal))
-						stream.src_size = srcBytes.count - consumedTotal
+						stream.src_size = srcCount - consumedTotal
 						stream.dst_ptr = dstBuf.baseAddress!
 						stream.dst_size = dstBuf.count
 						return compression_stream_process(&stream, flags)
 					}
 				}
-				consumedTotal = srcBytes.count - stream.src_size
+				consumedTotal = srcCount - stream.src_size
 				let produced = dstBuffer.count - stream.dst_size
 				if produced > 0 {
 					try writer.write(contentsOf: Data(dstBuffer[0..<produced]))
