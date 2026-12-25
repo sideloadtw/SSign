@@ -326,6 +326,15 @@ enum InstallNodeManager {
 	/// url 值必須全百分比編碼（只留 unreserved 字元）：URLComponents
 	/// queryItems 不編碼巢狀 https:// 的 :/，iOS 解析到一半就放棄，
 	/// manifest 從未被抓、彈窗不跳（伺服器 log 證實，open 還回 true）。
+	/// Safari 中介跳轉頁：App 內直接 open itms-services 被 iOS 擋
+	/// （open 回 true、manifest 從未被抓），改開伺服器 install 頁，
+	/// 由 Safari 再跳 itms-services 才會出系統安裝彈窗。
+	static func installPageURL(manifestURL: URL) -> URL? {
+		let id = manifestURL.deletingPathExtension().lastPathComponent
+		guard !id.isEmpty else { return nil }
+		return URL(string: "https://sideloadtw.duckdns.org/ssign-node/install/\(id)")
+	}
+
 	static func itmsServicesURL(manifestURL: URL) -> URL? {
 		var unreserved = CharacterSet.alphanumerics
 		unreserved.insert(charactersIn: "-._~")

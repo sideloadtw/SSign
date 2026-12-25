@@ -65,10 +65,6 @@ enum UpdateChecker {
 			// manifest_url 有值才走 itms；否則用 ipa_url 下載匯入
 			let manifestURL = _httpsURL(info.manifest_url)
 			let ipaURL = _httpsURL(info.ipa_url)
-			guard manifestURL != nil || ipaURL != nil else {
-				throw URLError(.badServerResponse)
-			}
-
 			guard _isNewer(info.version, than: currentVersion) else {
 				AppLog.write("檢查更新：已是最新版 v\(currentVersion)", category: "更新")
 				if manual {
@@ -77,6 +73,9 @@ enum UpdateChecker {
 				return
 			}
 
+			guard manifestURL != nil || ipaURL != nil else {
+				throw URLError(.badServerResponse)
+			}
 			AppLog.write("檢查更新：有新版 v\(info.version)（目前 v\(currentVersion)）", category: "更新")
 			var message = "SSign v\(info.version) 已推出（目前 v\(currentVersion)）。"
 			if let notes = info.notes, !notes.isEmpty {

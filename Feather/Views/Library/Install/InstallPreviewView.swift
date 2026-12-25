@@ -161,7 +161,7 @@ final class NodeInstallController: ObservableObject {
 				)
 				uploadProgress = nil
 				uploadBytesText = nil
-				guard let itmsURL = InstallNodeManager.itmsServicesURL(manifestURL: manifestURL) else {
+				guard let itmsURL = InstallNodeManager.installPageURL(manifestURL: manifestURL) else {
 					throw InstallNodeError.badResponse("無法組裝 itms-services 連結")
 				}
 				pendingInstallURL = itmsURL
@@ -236,7 +236,7 @@ final class NodeInstallController: ObservableObject {
 	private func _resumePendingInstall() {
 		guard !phase.isBusy,
 		      let manifestURL = BackgroundUploadManager.consumePendingManifestURL(),
-		      let itmsURL = InstallNodeManager.itmsServicesURL(manifestURL: manifestURL)
+		      let itmsURL = InstallNodeManager.installPageURL(manifestURL: manifestURL)
 		else { return }
 		pendingInstallURL = itmsURL
 		pendingInstallNode = .singapore
