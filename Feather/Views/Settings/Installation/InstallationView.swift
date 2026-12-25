@@ -42,7 +42,7 @@ struct InstallationView: View {
 			} header: {
 				Text("節點")
 			} footer: {
-				Text("本機安裝：用裝置內建伺服器安裝，安裝期間請勿關閉 SSign。新加坡節點：把已簽名 IPA 上傳到 sideloadtw.duckdns.org 再用 itms-services 安裝，不需保持 App 開啟。")
+				Text("本機安裝（Semi Local）：IPA 由裝置內建伺服器供應、零上傳，直接跳安裝彈窗，安裝期間請勿關閉 SSign。R2／新加坡節點：把已簽名 IPA 上傳後再安裝，不需保持 App 開啟；更新 SSign 自己一律走 R2。")
 			}
 
 			Section {
@@ -54,7 +54,7 @@ struct InstallationView: View {
 				}
 				.disabled(_measuring)
 			} footer: {
-				Text("自動選擇最快：安裝時先檢查新加坡節點，連得上就用它，連不上自動退回本機安裝。點選上方任一節點會改為手動選擇。")
+				Text("自動選擇最快：預設用本機 Semi Local（零上傳）；失敗可換 R2 節點重試。點選上方任一節點會改為手動選擇。")
 			}
 
 			Section {

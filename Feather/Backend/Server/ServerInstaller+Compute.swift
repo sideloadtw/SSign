@@ -38,12 +38,36 @@ extension ServerInstaller {
 		return comps.url!
 	}
 	
+	/// SSign v1.5.5 Semi Local：manifest 改由新加坡節點 genPlist 產生
+	/// （HTTPS，itms-services 強制要求），IPA 本體仍由裝置本機 HTTP
+	/// 伺服器供應（payloadEndpoint，零上傳）。不再依賴 api.palera.in。
+	/// 回傳未編碼的 genPlist URL；query 值以 URLComponents 正確編碼，
+	/// App 名稱含中文／空格／& 也不會破壞參數。
+	var semiLocalManifestURL: URL? {
+		// manifest 必須 HTTPS；自訂節點 URL 若非 https 退回預設新加坡節點
+		let configured = InstallNodeSettings.nodeBaseURL
+		let base = (configured?.scheme == "https" ? configured : nil)
+			?? URL(string: InstallNodeSettings.defaultNodeURL)
+		guard let base, var comps = URLComponents(
+			url: base.appendingPathComponent("genPlist"),
+			resolvingAgainstBaseURL: false
+		) else { return nil }
+		comps.fragment = nil
+		comps.queryItems = [
+			URLQueryItem(name: "bundleid", value: app.identifier ?? ""),
+			URLQueryItem(name: "name", value: app.name ?? "App"),
+			URLQueryItem(name: "version", value: app.version ?? ""),
+			URLQueryItem(name: "fetchurl", value: payloadEndpoint.absoluteString),
+		]
+		return comps.url
+	}
+
+	/// itms-services 的 url 參數值：整條 genPlist URL 再 percent-encode
+	/// 一層（同 Feather 原作法），系統解碼一次後 query 參數保持完整，
+	/// App 內直接 open 即跳安裝彈窗，不經 Safari 頁面。
 	var externalServerLink: String {
-		let baseUrl = "https://api.palera.in/genPlist?bundleid=\(app.identifier!)&name=\(app.name!)&version=\(app.version!)&fetchurl=\(self.payloadEndpoint.absoluteString)"
-		let encodedBaseUrl = baseUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)!
-		let finalEncodedUrl = encodedBaseUrl.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
-		
-		return finalEncodedUrl
+		guard let manifest = semiLocalManifestURL?.absoluteString else { return "" }
+		return manifest.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
 	}
 
 	var iTunesLink: String {

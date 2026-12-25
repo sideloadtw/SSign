@@ -52,8 +52,8 @@ enum InstallNode: String, CaseIterable, Identifiable {
 
 	var subtitle: String {
 		switch self {
-		case .r2: return "Cloudflare R2（預設）"
-		case .local: return "裝置內建伺服器"
+		case .r2: return "Cloudflare R2（更新自己用）"
+		case .local: return "Semi Local・零上傳直接彈窗"
 		case .singapore: return "sideloadtw.duckdns.org"
 		}
 	}
@@ -659,15 +659,16 @@ enum InstallNodeManager {
 	}
 
 	/// 依設定決定實際安裝節點：
-	/// - 自動模式（預設）：一律先本機安裝（零上傳、最快）；本機
-	///   TLS／伺服器／開啟連結失敗時，由 NodeInstallController
-	///   自動切新加坡備援，不在這裡先量測新加坡。
+	/// - 自動模式（預設）：一律先本機 Semi Local（零上傳、最快，
+	///   v1.5.5 起 manifest 走新加坡 genPlist、直接跳彈窗）；
+	///   本機失敗時使用者可換 R2 節點重試。
 	/// - 手動模式：回使用者選定的節點。
+	/// 更新 SSign 自己不在這裡處理（呼叫端強制 .r2）。
 	static func resolveInstallNode() async -> InstallNode {
 		guard InstallNodeSettings.autoSelect else {
 			return InstallNodeSettings.selectedNode
 		}
-		return .r2
+		return .local
 	}
 
 	/// Safari 跳轉頁（備援）：直接 open itms 沒跳彈窗時，

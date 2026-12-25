@@ -189,9 +189,15 @@ final class NodeInstallController: ObservableObject {
 				await _attemptOpenInstall(node: node, automatic: true)
 			case .local:
 				phase = .opening(node)
-				// Feather 舊設定 serverMethod=1 走 http+網頁，itms-services
-				// 要求 https manifest；該設定入口已移除，強制遷移回 https。
-				UserDefaults.standard.set(0, forKey: "Feather.serverMethod")
+				// SSign v1.5.5 Semi Local（Feather 實測可過的路線）：
+				// serverMethod=1 本機 HTTP 伺服器供應 IPA（零上傳），
+				// ipFix=true 只用 localhost（同 Feather 設定截圖），
+				// manifest 由新加坡節點 genPlist 以 HTTPS 產生。
+				// Fully Local 的 backloop TLS 憑證在 iOS 27 已不可用，
+				// 不再走那條。設定必須在 ServerInstaller init 前寫入，
+				// setupApp/sni 讀的是當下 UserDefaults。
+				UserDefaults.standard.set(1, forKey: "Feather.serverMethod")
+				UserDefaults.standard.set(true, forKey: "Feather.ipFix")
 				let installer = try ServerInstaller(app: app, viewModel: viewModel)
 				installer.packageUrl = packageURL
 				_localInstaller = installer
@@ -199,22 +205,23 @@ final class NodeInstallController: ObservableObject {
 				#if !targetEnvironment(macCatalyst)
 				BackgroundAudioManager.shared.start()
 				#endif
-				// 憑證/commonName 缺失時 manifest 主機名會退回 127.0.0.1，
-				// 與憑證不符，iOS 會靜默不跳安裝彈窗——先擋下講明原因。
-				guard installer.isTLSReady else {
-					throw InstallNodeError.badResponse("本機安裝憑證缺失，無法啟動本機伺服器，請換新加坡節點安裝")
-				}
-				// 等本機 HTTPS 伺服器真的開始監聽再開 itms-services，
-				// 太早開 iOS 抓不到 manifest 就不會跳彈窗。
+				// 等本機 HTTP 伺服器真的開始監聽再開 itms-services，
+				// 太早開 iOS 抓不到 IPA 就不會跳彈窗。
 				guard await Self._waitForLocalServer(port: installer.port) else {
-					throw InstallNodeError.badResponse("本機安裝伺服器啟動失敗，請再試一次或換新加坡節點安裝")
+					throw InstallNodeError.badResponse("本機安裝伺服器啟動失敗，請再試一次或換 R2 節點安裝")
 				}
-				// LCSign 式未編碼 url 參數直接 open，不經 Safari
-				guard let itmsURL = InstallNodeManager.itmsServicesURL(manifestURL: installer.plistEndpoint) else {
+				// 直接 open itms-services（url=新加坡 genPlist，整條編碼），
+				// 不跳 Safari 頁面；Safari 本機頁只留作手動備援。
+				guard installer.semiLocalManifestURL != nil,
+				      let itmsURL = URL(string: installer.iTunesLinkExternal) else {
 					throw InstallNodeError.badResponse("無法組裝本機安裝連結")
 				}
 				pendingInstallURL = itmsURL
+				pendingFallbackURL = installer.pageEndpoint
 				pendingInstallNode = node
+				let line = "Semi Local 直接安裝：payload=\(installer.payloadEndpoint.absoluteString)"
+				onLog?(line)
+				AppLog.write(line, category: "安裝")
 				await _attemptOpenInstall(node: node, automatic: true)
 			}
 			AppLog.write("安裝連結就緒：\(app.name ?? "App")（\(node.displayName)）", category: "安裝")
