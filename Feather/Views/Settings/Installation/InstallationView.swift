@@ -12,7 +12,7 @@ import NimbleViews
 
 // MARK: - View
 struct InstallationView: View {
-	@AppStorage(InstallNodeSettings.selectedNodeKey) private var _selectedNodeRaw: String = InstallNode.r2.rawValue
+	@AppStorage(InstallNodeSettings.selectedNodeKey) private var _selectedNodeRaw: String = InstallNode.local.rawValue
 	@AppStorage(InstallNodeSettings.autoSelectKey) private var _autoSelect: Bool = true
 	@AppStorage(InstallNodeSettings.tokenKey) private var _token: String = ""
 
@@ -24,7 +24,7 @@ struct InstallationView: View {
 	@State private var _resolvedNode: InstallNode?
 
 	private var _selectedNode: InstallNode {
-		InstallNode(rawValue: _selectedNodeRaw) ?? .r2
+		InstallNode(rawValue: _selectedNodeRaw) ?? .local
 	}
 
 	/// 目前生效的節點：自動模式看量測結果，手動看選擇

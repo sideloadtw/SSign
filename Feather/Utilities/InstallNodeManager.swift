@@ -72,6 +72,7 @@ enum InstallNodeSettings {
 	static let selectedNodeKey = "SSign.installNodeSelected" // "local" / "singapore"
 	static let autoSelectKey = "SSign.installNodeAutoSelect" // 自動選擇：本機優先、新加坡備援（預設開）
 	static let autoInstallKey = "SSign.autoInstallAfterSigning" // 簽名完成後自動安裝（預設開）
+	static let localDefaultMigrationKey = "SSign.localDefaultMigrationV156" // v1.5.6 一次性遷移：舊手動 R2 選擇重置回自動本機
 	static let defaultNodeURL = "https://sideloadtw.duckdns.org/ssign-node"
 
 	/// 節點 token（未設定回空字串）
@@ -88,7 +89,7 @@ enum InstallNodeSettings {
 			   let node = InstallNode(rawValue: raw) {
 				return node
 			}
-			return .r2
+			return .local
 		}
 		set {
 			UserDefaults.standard.set(newValue.rawValue, forKey: selectedNodeKey)
@@ -665,6 +666,14 @@ enum InstallNodeManager {
 	/// - 手動模式：回使用者選定的節點。
 	/// 更新 SSign 自己不在這裡處理（呼叫端強制 .r2）。
 	static func resolveInstallNode() async -> InstallNode {
+		// v1.5.6 一次性遷移：v1.5.2 把 R2 設為預設時，手動選擇會把
+		// autoSelect 持久化為 false，升級後仍走 R2 上傳。重置回自動
+		// （本機 Semi Local 優先）一次；之後使用者手動改選擇照常生效。
+		if !UserDefaults.standard.bool(forKey: InstallNodeSettings.localDefaultMigrationKey) {
+			InstallNodeSettings.autoSelect = true
+			InstallNodeSettings.selectedNode = .local
+			UserDefaults.standard.set(true, forKey: InstallNodeSettings.localDefaultMigrationKey)
+		}
 		guard InstallNodeSettings.autoSelect else {
 			return InstallNodeSettings.selectedNode
 		}
