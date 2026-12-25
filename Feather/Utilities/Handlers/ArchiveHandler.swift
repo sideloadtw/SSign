@@ -442,10 +442,15 @@ enum SSignZipWriter {
 		let c = Calendar.current.dateComponents(
 			[.year, .month, .day, .hour, .minute, .second], from: date)
 		let year = min(max(c.year ?? 1980, 1980), 2107)
-		let dosDate = UInt16(((year - 1980) << 9)
-			| ((c.month ?? 1) << 5) | (c.day ?? 1))
-		let dosTime = UInt16(((c.hour ?? 0) << 11)
-			| ((c.minute ?? 0) << 5) | ((c.second ?? 0) / 2))
+		let month = c.month ?? 1
+		let day = c.day ?? 1
+		let hour = c.hour ?? 0
+		let minute = c.minute ?? 0
+		let second = c.second ?? 0
+		let dateValue: Int = ((year - 1980) << 9) | (month << 5) | day
+		let timeValue: Int = (hour << 11) | (minute << 5) | (second / 2)
+		let dosDate = UInt16(dateValue)
+		let dosTime = UInt16(timeValue)
 		return (dosTime, dosDate)
 	}
 

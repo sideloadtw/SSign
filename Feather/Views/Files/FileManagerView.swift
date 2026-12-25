@@ -194,8 +194,10 @@ struct FileManagerView: View {
 		_bookmarksText = paths.joined(separator: "\n")
 	}
 
-	// MARK: Body
-	var body: some View {
+	// MARK: Body（拆子 View 避免 type-checker 超時）
+	var body: some View { _dialogsView }
+
+	private var _listContent: some View {
 		List {
 			if _isRoot, _searchText.isEmpty, !_isSelecting {
 				if !_startFolderPath.isEmpty,
@@ -245,6 +247,10 @@ struct FileManagerView: View {
 				.listRowBackground(Color.clear)
 			}
 		}
+	}
+
+	private var _baseView: some View {
+		_listContent
 		.navigationTitle(_navigationTitle)
 		.navigationBarTitleDisplayMode(_isRoot ? .automatic : .inline)
 		.searchable(text: $_searchText, prompt: "搜尋檔案（含子目錄）")
@@ -337,6 +343,10 @@ struct FileManagerView: View {
 			_updateSearchResults()
 		}
 		.listStyle(.insetGrouped)
+	}
+
+	private var _overlayView: some View {
+		_baseView
 		.overlay(alignment: .bottom) {
 			if _isSelecting {
 				HStack(spacing: 20) {
@@ -387,6 +397,10 @@ struct FileManagerView: View {
 				.padding(.bottom, 16)
 			}
 		}
+	}
+
+	private var _importView: some View {
+		_overlayView
 		.fileImporter(
 			isPresented: $_isImportingPresenting,
 			allowedContentTypes: [.item],
@@ -410,6 +424,10 @@ struct FileManagerView: View {
 			ActivityShareView(items: item.urls)
 				.ignoresSafeArea()
 		}
+	}
+
+	private var _dialogsView: some View {
+		_importView
 		.confirmationDialog(
 			"刪除檔案？",
 			isPresented: Binding(
