@@ -49,6 +49,11 @@ final class NodeInstallController: ObservableObject {
 	/// 日誌回呼（SigningProgressView 接到即時日誌；每 10% 記一筆）
 	var onLog: ((String) -> Void)?
 	private var _lastLoggedDecile = -1
+	/// 上傳速度（bytes/sec，EMA 平滑；顯示於 uploadBytesText 的 MB/s）
+	private var _uploadSpeedEMA: Double?
+	private var _lastSpeedSampleDate: Date?
+	private var _lastSpeedSampleSent: Int64 = 0
+	private var _lastProgressUIUpdate: Date?
 	/// 要安裝的 App；SigningProgressView 在簽名完成後才設定
 	var app: AppInfoPresentable?
 
@@ -138,6 +143,7 @@ final class NodeInstallController: ObservableObject {
 				uploadProgress = 0
 				uploadBytesText = nil
 				_lastLoggedDecile = -1
+				_resetUploadSpeed()
 				guard let nodeURL = InstallNodeSettings.nodeBaseURL else {
 					throw InstallNodeError.invalidNodeURL
 				}
@@ -156,6 +162,7 @@ final class NodeInstallController: ObservableObject {
 							self.uploadProgress = 0
 							self.uploadBytesText = nil
 							self._lastLoggedDecile = -1
+							self._resetUploadSpeed()
 							let line = "上傳失敗，自動重試第 \(attempt) 次（共 \(maxAttempts) 次）…"
 							self.onLog?(line)
 							AppLog.write(line, category: "安裝")
@@ -262,15 +269,44 @@ final class NodeInstallController: ObservableObject {
 		}
 	}
 
-	/// 上傳進度更新：百分比變化才刷新 UI；每跨 10% 記一筆日誌
+	private func _resetUploadSpeed() {
+		_uploadSpeedEMA = nil
+		_lastSpeedSampleDate = nil
+		_lastSpeedSampleSent = 0
+		_lastProgressUIUpdate = nil
+	}
+
+	/// 上傳進度更新：百分比變化或每 0.5 秒刷新 UI（含 MB/s）；每跨 10% 記一筆日誌
 	private func _updateUploadProgress(sent: Int64, total: Int64) {
 		guard total > 0 else { return }
+		let now = Date()
+		// 進度倒退 = 退回備援／重試重新開始，速度重新計算
+		if sent < _lastSpeedSampleSent { _resetUploadSpeed() }
+		if let lastDate = _lastSpeedSampleDate {
+			let elapsed = now.timeIntervalSince(lastDate)
+			if elapsed >= 0.5 {
+				let rate = Double(sent - _lastSpeedSampleSent) / elapsed
+				_uploadSpeedEMA = _uploadSpeedEMA.map { $0 * 0.7 + rate * 0.3 } ?? rate
+				_lastSpeedSampleDate = now
+				_lastSpeedSampleSent = sent
+			}
+		} else {
+			_lastSpeedSampleDate = now
+			_lastSpeedSampleSent = sent
+		}
 		let fraction = min(1, Double(sent) / Double(total))
 		let percent = Int(fraction * 100)
-		if uploadProgress.map({ Int($0 * 100) }) != percent {
+		let percentChanged = uploadProgress.map({ Int($0 * 100) }) != percent
+		let uiDue = _lastProgressUIUpdate.map { now.timeIntervalSince($0) >= 0.5 } ?? true
+		if percentChanged || uiDue {
 			uploadProgress = fraction
+			_lastProgressUIUpdate = now
 			let mb = { (bytes: Int64) in String(format: "%.0f", Double(bytes) / 1_048_576) }
-			uploadBytesText = "\(mb(sent))/\(mb(total)) MB"
+			var text = "\(mb(sent))/\(mb(total)) MB"
+			if let speed = _uploadSpeedEMA, speed > 0 {
+				text += String(format: " · %.1f MB/s", speed / 1_048_576)
+			}
+			uploadBytesText = text
 		}
 		let decile = percent / 10
 		if decile > _lastLoggedDecile {

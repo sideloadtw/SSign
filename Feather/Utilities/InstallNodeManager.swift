@@ -7,7 +7,13 @@
 //  失敗退本機（resolveInstallNode）。
 //
 //  節點端規格（新加坡 VM 已架好並實測）：
-//    POST {node}/upload
+//    v1.5.0 分塊並行（優先）：
+//      POST {node}/chunk?uploadId=<uuid>&index=<0 起>，raw body（16MB/塊，
+//        6 路並行），header X-SSign-Token
+//      POST {node}/complete，JSON {uploadId,totalChunks,bundleId,version,title}，
+//        回 { "manifest_url": "https://.../x.plist" }
+//      分塊／complete 失敗（Token 錯誤除外）退回下方舊 multipart 備援
+//    POST {node}/upload（備援，背景 session）
 //      header X-SSign-Token: <節點 token>
 //      Content-Type: multipart/form-data，欄位：
 //        `ipa` = 已簽名 IPA（檔名 app.ipa）
@@ -159,6 +165,15 @@ enum InstallNodeManager {
 		let install_url: String?
 	}
 
+	/// v1.5.0 分塊上傳組裝請求（POST {node}/complete）
+	private struct CompleteRequest: Encodable {
+		let uploadId: String
+		let totalChunks: Int
+		let bundleId: String
+		let version: String
+		let title: String
+	}
+
 	/// 上傳已簽名 IPA 到節點，回傳 manifest URL。
 	/// - Parameters:
 	///   - ipaURL: 已簽名 IPA 的本機檔案 URL
@@ -207,7 +222,199 @@ enum InstallNodeManager {
 		}
 	}
 
+	/// v1.5.0：優先分塊並行上傳；分塊／complete 失敗（Token 錯誤除外）
+	/// 退回舊背景 multipart 備援（_uploadOnceMultipart）。
 	private static func _uploadOnce(
+		ipaURL: URL,
+		bundleId: String,
+		version: String,
+		title: String,
+		to nodeBaseURL: URL,
+		onProgress: (@Sendable (Int64, Int64) -> Void)? = nil
+	) async throws -> URL {
+		guard nodeBaseURL.host != nil else {
+			throw InstallNodeError.invalidNodeURL
+		}
+		guard nodeBaseURL.scheme?.lowercased() == "https" else {
+			throw InstallNodeError.insecureNodeURL
+		}
+		do {
+			return try await _uploadChunked(
+				ipaURL: ipaURL, bundleId: bundleId, version: version,
+				title: title, to: nodeBaseURL, onProgress: onProgress
+			)
+		} catch {
+			if Task.isCancelled { throw error }
+			// Token 錯誤退回 multipart 也一樣被拒，直接丟出讓使用者改設定
+			if let nodeError = error as? InstallNodeError,
+			   case .uploadFailed(let detail) = nodeError,
+			   detail.contains("Token") {
+				throw error
+			}
+			// 進度歸零，讓 UI 顯示備援上傳重新開始
+			if let size = _fileSize(ipaURL) { onProgress?(0, size) }
+			return try await _uploadOnceMultipart(
+				ipaURL: ipaURL, bundleId: bundleId, version: version,
+				title: title, to: nodeBaseURL, onProgress: onProgress
+			)
+		}
+	}
+
+	private static func _fileSize(_ url: URL) -> Int64? {
+		(try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value
+	}
+
+	/// 前景 session 6 路並行送 16MB 分塊
+	/// （POST {node}/chunk?uploadId=&index=，raw body，index 從 0 起），
+	/// 全部送完 POST {node}/complete 組裝，回 manifest URL。
+	private static func _uploadChunked(
+		ipaURL: URL,
+		bundleId: String,
+		version: String,
+		title: String,
+		to nodeBaseURL: URL,
+		onProgress: (@Sendable (Int64, Int64) -> Void)? = nil
+	) async throws -> URL {
+		guard let fileSize = _fileSize(ipaURL), fileSize > 0 else {
+			throw InstallNodeError.uploadFailed("IPA 檔案不存在或為空")
+		}
+		let chunkSize = 16 * 1024 * 1024
+		let totalChunks = Int((fileSize + Int64(chunkSize) - 1) / Int64(chunkSize))
+		let uploadId = UUID().uuidString
+		let token = InstallNodeSettings.token
+		let runner = _ChunkUploadSession(totalBytes: fileSize, onProgress: onProgress)
+		defer { runner.invalidate() }
+		onProgress?(0, fileSize)
+
+		// TaskGroup 限流 6 路：先放 6 塊，完成一塊補一塊；
+		// 任一塊失敗即取消其餘並往上丟（由 _uploadOnce 退回備援）
+		let maxParallel = 6
+		try await withThrowingTaskGroup(of: Void.self) { group in
+			var nextIndex = 0
+			while nextIndex < min(maxParallel, totalChunks) {
+				let index = nextIndex
+				group.addTask {
+					try await _uploadChunk(
+						index: index, ipaURL: ipaURL, fileSize: fileSize,
+						chunkSize: chunkSize, totalChunks: totalChunks, uploadId: uploadId,
+						to: nodeBaseURL, token: token, runner: runner
+					)
+				}
+				nextIndex += 1
+			}
+			while try await group.next() != nil {
+				if nextIndex < totalChunks {
+					let index = nextIndex
+					group.addTask {
+						try await _uploadChunk(
+							index: index, ipaURL: ipaURL, fileSize: fileSize,
+							chunkSize: chunkSize, totalChunks: totalChunks, uploadId: uploadId,
+							to: nodeBaseURL, token: token, runner: runner
+						)
+					}
+					nextIndex += 1
+				}
+			}
+		}
+
+		var request = URLRequest(url: nodeBaseURL.appendingPathComponent("complete"))
+		request.httpMethod = "POST"
+		request.timeoutInterval = 300
+		request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+		if !token.isEmpty {
+			request.setValue(token, forHTTPHeaderField: "X-SSign-Token")
+		}
+		request.httpBody = try JSONEncoder().encode(CompleteRequest(
+			uploadId: uploadId, totalChunks: totalChunks,
+			bundleId: bundleId, version: version, title: title
+		))
+		let (data, response) = try await runner.data(for: request)
+		try _checkHTTP(response, action: "分塊組裝")
+		return try _manifestURL(from: data)
+	}
+
+	private static func _uploadChunk(
+		index: Int,
+		ipaURL: URL,
+		fileSize: Int64,
+		chunkSize: Int,
+		totalChunks: Int,
+		uploadId: String,
+		to nodeBaseURL: URL,
+		token: String,
+		runner: _ChunkUploadSession
+	) async throws {
+		let offset = Int64(index) * Int64(chunkSize)
+		let expected = Int(min(Int64(chunkSize), fileSize - offset))
+		let data = try _readChunk(ipaURL: ipaURL, offset: offset, count: expected)
+
+		var components = URLComponents(
+			url: nodeBaseURL.appendingPathComponent("chunk"),
+			resolvingAgainstBaseURL: false
+		)
+		components?.queryItems = [
+			URLQueryItem(name: "uploadId", value: uploadId),
+			URLQueryItem(name: "index", value: String(index))
+		]
+		guard let chunkURL = components?.url else {
+			throw InstallNodeError.invalidNodeURL
+		}
+		var request = URLRequest(url: chunkURL)
+		request.httpMethod = "POST"
+		request.timeoutInterval = 300
+		request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+		if !token.isEmpty {
+			request.setValue(token, forHTTPHeaderField: "X-SSign-Token")
+		}
+		let (_, response) = try await runner.upload(request: request, data: data)
+		try _checkHTTP(response, action: "分塊上傳（第 \(index + 1)/\(totalChunks) 塊）")
+	}
+
+	/// 讀 IPA 指定範圍（每塊各自開 FileHandle，6 路並行不互搶 seek 位置）
+	private static func _readChunk(ipaURL: URL, offset: Int64, count: Int) throws -> Data {
+		let reader = try FileHandle(forReadingFrom: ipaURL)
+		defer { try? reader.close() }
+		try reader.seek(toOffset: UInt64(offset))
+		var data = Data()
+		data.reserveCapacity(count)
+		while data.count < count {
+			guard let part = try reader.read(upToCount: count - data.count), !part.isEmpty else { break }
+			data.append(part)
+		}
+		guard data.count == count else {
+			throw InstallNodeError.uploadFailed("讀取 IPA 分塊失敗（offset \(offset)）")
+		}
+		return data
+	}
+
+	/// 分塊／complete 共用 HTTP 檢查；401/403 訊息含 Token，
+	/// _uploadOnce 據此不退回備援、_isRetryable 據此不自動重試
+	private static func _checkHTTP(_ response: URLResponse, action: String) throws {
+		guard let http = response as? HTTPURLResponse else {
+			throw InstallNodeError.badResponse("\(action)：節點無 HTTP 回應")
+		}
+		if http.statusCode == 401 || http.statusCode == 403 {
+			throw InstallNodeError.uploadFailed("節點拒絕上傳（HTTP \(http.statusCode)），請到「設定 → 安裝節點」檢查 Token 是否正確")
+		}
+		guard (200..<300).contains(http.statusCode) else {
+			throw InstallNodeError.uploadFailed("\(action)失敗：節點回應 HTTP \(http.statusCode)")
+		}
+	}
+
+	private static func _manifestURL(from data: Data) throws -> URL {
+		guard
+			let decoded = try? JSONDecoder().decode(UploadResponse.self, from: data),
+			let manifestURL = URL(string: decoded.manifest_url),
+			manifestURL.scheme?.lowercased() == "https"
+		else {
+			let preview = String(data: data.prefix(200), encoding: .utf8) ?? ""
+			throw InstallNodeError.badResponse(preview.isEmpty ? "無 manifest_url" : preview)
+		}
+		return manifestURL
+	}
+
+	/// 舊版背景 multipart 上傳（v1.5.0 起為分塊失敗時的備援）
+	private static func _uploadOnceMultipart(
 		ipaURL: URL,
 		bundleId: String,
 		version: String,
@@ -275,15 +482,7 @@ enum InstallNodeManager {
 			throw InstallNodeError.uploadFailed("節點回應 HTTP \(http.statusCode)")
 		}
 
-		guard
-			let decoded = try? JSONDecoder().decode(UploadResponse.self, from: data),
-			let manifestURL = URL(string: decoded.manifest_url),
-			manifestURL.scheme?.lowercased() == "https"
-		else {
-			let preview = String(data: data.prefix(200), encoding: .utf8) ?? ""
-			throw InstallNodeError.badResponse(preview.isEmpty ? "無 manifest_url" : preview)
-		}
-		return manifestURL
+		return try _manifestURL(from: data)
 	}
 
 	/// 量測節點延遲（毫秒）。本機回 0；新加坡打 GET {node}/health 計時，
@@ -370,6 +569,95 @@ enum InstallNodeManager {
 		}
 
 		try writer.write(contentsOf: Data("\r\n--\(boundary)--\r\n".utf8))
+	}
+}
+
+// MARK: - 前景分塊上傳 session（v1.5.0）
+/// default config 前景 session，httpMaximumConnectionsPerHost = 6 配合
+/// 6 路並行分塊；彙總各 task 已送 bytes 回報整體進度 onProgress(sent, total)。
+/// 前景傳輸切背景會被系統暫停／中斷，失敗由 _uploadOnce 退回背景 multipart。
+private final class _ChunkUploadSession: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+	private struct _Pending {
+		var continuation: CheckedContinuation<(Data, URLResponse), Error>
+		var data = Data()
+	}
+
+	private let _totalBytes: Int64
+	private let _onProgress: (@Sendable (Int64, Int64) -> Void)?
+	private let _lock = NSLock()
+	private var _pending: [Int: _Pending] = [:]
+	/// 各 task 已送 bytes（完成後保留，彙總才含已完成分塊）
+	private var _sentByTask: [Int: Int64] = [:]
+
+	private lazy var _session: URLSession = {
+		let config = URLSessionConfiguration.default
+		config.httpMaximumConnectionsPerHost = 6
+		config.timeoutIntervalForRequest = 300
+		config.timeoutIntervalForResource = 7200
+		return URLSession(configuration: config, delegate: self, delegateQueue: nil)
+	}()
+
+	init(totalBytes: Int64, onProgress: (@Sendable (Int64, Int64) -> Void)?) {
+		_totalBytes = totalBytes
+		_onProgress = onProgress
+		super.init()
+		_ = _session // 單執行緒先建好，6 路並行取用 lazy var 才安全
+	}
+
+	func upload(request: URLRequest, data: Data) async throws -> (Data, URLResponse) {
+		try await withCheckedThrowingContinuation { continuation in
+			let task = _session.uploadTask(with: request, from: data)
+			task.priority = 1.0
+			_lock.lock()
+			_pending[task.taskIdentifier] = _Pending(continuation: continuation)
+			_lock.unlock()
+			task.resume()
+		}
+	}
+
+	func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+		try await _session.data(for: request)
+	}
+
+	/// 結束 session 並取消殘留 task（同時解開 session↔delegate 循環參照）
+	func invalidate() {
+		_session.invalidateAndCancel()
+	}
+
+	// MARK: URLSession delegate
+
+	func urlSession(
+		_ session: URLSession,
+		task: URLSessionTask,
+		didSendBodyData bytesSent: Int64,
+		totalBytesSent: Int64,
+		totalBytesExpectedToSend: Int64
+	) {
+		_lock.lock()
+		_sentByTask[task.taskIdentifier] = totalBytesSent
+		let sent = _sentByTask.values.reduce(0, +)
+		_lock.unlock()
+		_onProgress?(min(sent, _totalBytes), _totalBytes)
+	}
+
+	func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+		_lock.lock()
+		_pending[dataTask.taskIdentifier]?.data.append(data)
+		_lock.unlock()
+	}
+
+	func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+		_lock.lock()
+		let pending = _pending.removeValue(forKey: task.taskIdentifier)
+		_lock.unlock()
+		guard let pending else { return }
+		if let error {
+			pending.continuation.resume(throwing: error)
+		} else if let response = task.response {
+			pending.continuation.resume(returning: (pending.data, response))
+		} else {
+			pending.continuation.resume(throwing: InstallNodeError.badResponse("節點無回應"))
+		}
 	}
 }
 
