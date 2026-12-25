@@ -276,7 +276,7 @@ static NSData *LCStripSlice(NSData *slice, uint64_t *savedOut) {
 				if (strcmp(seg->segname, "__LINKEDIT") == 0) linkedit = seg;
 				break;
 			}
-			case LC_FUNCTION_STARTS: case LC_DATA_IN_CODE: case LC_DYLD_CODE_SIGN_DRS:
+			case LC_FUNCTION_STARTS: case LC_DATA_IN_CODE: case 0x2b:
 			case LC_LINKER_OPTIMIZATION_HINT: case LC_DYLD_EXPORTS_TRIE: case LC_DYLD_CHAINED_FIXUPS:
 				[linkeditCmds addObject:[NSValue valueWithPointer:cmd]];
 				break;
