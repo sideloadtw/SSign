@@ -198,10 +198,10 @@ enum SSignZipWriter {
 			do {
 				let r = try _deflateFile(items[i].url, to: tmp, onChunk: { _ in })
 				prepLock.lock(); prepared[i] = Prepared(crc: r.crc, size: r.size, compressed: r.compressedSize, temp: tmp); prepLock.unlock()
-			} catch { prepLock.lock(); prepError = error; prepLock.unlock() }
+			} catch { try? fm.removeItem(at: tmp); prepLock.lock(); prepError = error; prepLock.unlock() }
 		}
-		if let prepError { throw prepError }
 		defer { for v in prepared.values { try? fm.removeItem(at: v.temp) } }
+		if let prepError { throw prepError }
 		var entries: [CentralEntry] = []
 		var offset: UInt64 = 0
 		var processed: Int64 = 0
@@ -254,6 +254,7 @@ enum SSignZipWriter {
 				offset += try _writeLocalHeader(out, name: item.name, method: 0, crc: crc, compressedSize: UInt32(size), size: UInt32(size), dosTime: dosTime, dosDate: dosDate)
 				try _copyFile(item.url, to: out)
 				offset += UInt64(size); processed += size
+				progress(min(1, Double(processed) / Double(max(totalBytes, 1))))
 				entries.append(CentralEntry(name: item.name, method: 0, crc: crc, compressedSize: UInt32(size), size: UInt32(size), offset: UInt32(entryOffset), externalAttrs: (UInt32(0o100000 | item.permissions) << 16), dosTime: dosTime, dosDate: dosDate))
 				continue
 			}

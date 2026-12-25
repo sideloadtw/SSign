@@ -392,11 +392,11 @@ enum InstallNodeManager {
 
 	/// 分塊／complete 共用 HTTP 檢查；401/403 訊息含 Token，
 	/// _uploadOnce 據此不退回備援、_isRetryable 據此不自動重試
-	private static func _checkHTTP(_ response: URLResponse, action: String) throws {
+	private static func _checkHTTP(_ response: URLResponse, action: String, isNode: Bool = true) throws {
 		guard let http = response as? HTTPURLResponse else {
 			throw InstallNodeError.badResponse("\(action)：節點無 HTTP 回應")
 		}
-		if http.statusCode == 401 || http.statusCode == 403 {
+		if isNode && (http.statusCode == 401 || http.statusCode == 403) {
 			throw InstallNodeError.uploadFailed("節點拒絕上傳（HTTP \(http.statusCode)），請到「設定 → 安裝節點」檢查 Token 是否正確")
 		}
 		guard (200..<300).contains(http.statusCode) else {
@@ -479,7 +479,7 @@ enum InstallNodeManager {
 		}
 
 		if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-			if http.statusCode == 401 || http.statusCode == 403 {
+			if isNode && (http.statusCode == 401 || http.statusCode == 403) {
 				throw InstallNodeError.uploadFailed("節點拒絕上傳（HTTP \(http.statusCode)），請到「設定 → 安裝節點」檢查 Token 是否正確")
 			}
 			throw InstallNodeError.uploadFailed("節點回應 HTTP \(http.statusCode)")
@@ -517,9 +517,11 @@ enum InstallNodeManager {
 		if fileSize > 32 * 1024 * 1024 {
 			do {
 				return try await _uploadR2Multipart(ipaURL: ipaURL, fileSize: fileSize, bundleId: bundleId, version: version, title: title, to: nodeBaseURL, onProgress: onProgress)
+			} catch is CancellationError {
+				throw CancellationError()
 			} catch {
+				if (error as? URLError)?.code == .cancelled { throw error }
 				if let e = error as? InstallNodeError, case .uploadFailed(let d) = e, d.contains("Token") { throw error }
-				onProgress?(0, fileSize)
 			}
 		}
 		var request = URLRequest(url: nodeBaseURL.appendingPathComponent("presign"))
@@ -543,7 +545,7 @@ enum InstallNodeManager {
 		put.timeoutInterval = 300
 		put.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
 		let (_, putResponse) = try await runner.uploadFile(request: put, fileURL: ipaURL)
-		try _checkHTTP(putResponse, action: "R2 上傳")
+		try _checkHTTP(putResponse, action: "R2 上傳", isNode: false)
 
 		let esc = { (v: String) in v.replacingOccurrences(of: "&", with: "&amp;")
 			.replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;") }
@@ -564,7 +566,7 @@ enum InstallNodeManager {
 		mput.timeoutInterval = 30
 		mput.setValue("text/xml; charset=utf-8", forHTTPHeaderField: "Content-Type")
 		let (_, mResponse) = try await URLSession.shared.upload(for: mput, from: Data(plist.utf8))
-		try _checkHTTP(mResponse, action: "R2 manifest 上傳")
+		try _checkHTTP(mResponse, action: "R2 manifest 上傳", isNode: false)
 		return manifestURL
 	}
 
@@ -599,8 +601,10 @@ enum InstallNodeManager {
 					guard let url = URL(string: mp.part_urls[i]) else { throw InstallNodeError.invalidNodeURL }
 					var put = URLRequest(url: url); put.httpMethod = "PUT"; put.timeoutInterval = 300
 					let (_, resp) = try await runner.upload(request: put, data: chunk)
-					try _checkHTTP(resp, action: "R2 分段上傳")
-					let etag = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "ETag") ?? ""
+					try _checkHTTP(resp, action: "R2 分段上傳", isNode: false)
+					guard let etag = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "ETag"), !etag.isEmpty else {
+						throw InstallNodeError.uploadFailed("R2 分段上傳未回傳 ETag")
+					}
 					lock.lock(); etags[i] = etag; lock.unlock()
 				}
 			}
@@ -613,7 +617,7 @@ enum InstallNodeManager {
 		var creq = URLRequest(url: completeURL); creq.httpMethod = "POST"; creq.timeoutInterval = 60
 		creq.setValue("application/xml", forHTTPHeaderField: "Content-Type")
 		let (cdata, cresp) = try await URLSession.shared.upload(for: creq, from: Data(xml.utf8))
-		try _checkHTTP(cresp, action: "R2 分段組裝")
+		try _checkHTTP(cresp, action: "R2 分段組裝", isNode: false)
 		if String(data: cdata, encoding: .utf8)?.contains("<Error>") == true {
 			throw InstallNodeError.uploadFailed("R2 分段組裝失敗")
 		}
@@ -622,7 +626,7 @@ enum InstallNodeManager {
 		var mput = URLRequest(url: manifestPut); mput.httpMethod = "PUT"; mput.timeoutInterval = 30
 		mput.setValue("text/xml; charset=utf-8", forHTTPHeaderField: "Content-Type")
 		let (_, mresp) = try await URLSession.shared.upload(for: mput, from: Data(plist.utf8))
-		try _checkHTTP(mresp, action: "R2 manifest 上傳")
+		try _checkHTTP(mresp, action: "R2 manifest 上傳", isNode: false)
 		return manifestURL
 	}
 
