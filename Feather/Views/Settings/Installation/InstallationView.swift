@@ -12,7 +12,7 @@ import NimbleViews
 
 // MARK: - View
 struct InstallationView: View {
-	@AppStorage(InstallNodeSettings.selectedNodeKey) private var _selectedNodeRaw: String = InstallNode.local.rawValue
+	@AppStorage(InstallNodeSettings.selectedNodeKey) private var _selectedNodeRaw: String = InstallNode.r2.rawValue
 	@AppStorage(InstallNodeSettings.autoSelectKey) private var _autoSelect: Bool = true
 	@AppStorage(InstallNodeSettings.tokenKey) private var _token: String = ""
 
@@ -24,7 +24,7 @@ struct InstallationView: View {
 	@State private var _resolvedNode: InstallNode?
 
 	private var _selectedNode: InstallNode {
-		InstallNode(rawValue: _selectedNodeRaw) ?? .local
+		InstallNode(rawValue: _selectedNodeRaw) ?? .r2
 	}
 
 	/// 目前生效的節點：自動模式看量測結果，手動看選擇
@@ -91,7 +91,7 @@ struct InstallationView: View {
 			InstallNodeSettings.selectedNode = node
 		} label: {
 			HStack(spacing: 12) {
-				Image(systemName: node == .local ? "iphone" : "server.rack")
+				Image(systemName: node == .local ? "iphone" : (node == .r2 ? "bolt.fill" : "server.rack"))
 					.foregroundStyle(.secondary)
 					.frame(width: 24)
 				VStack(alignment: .leading, spacing: 2) {
@@ -143,10 +143,14 @@ struct InstallationView: View {
 		_latencies[.local] = await InstallNodeManager.measureLatency(.local)
 		if let latency = await InstallNodeManager.measureLatency(.singapore) {
 			_latencies[.singapore] = latency
+			_latencies[.r2] = latency
 			_unavailable.remove(.singapore)
+			_unavailable.remove(.r2)
 		} else {
 			_latencies[.singapore] = nil
+			_latencies[.r2] = nil
 			_unavailable.insert(.singapore)
+			_unavailable.insert(.r2)
 		}
 		_resolvedNode = await InstallNodeManager.resolveInstallNode()
 	}

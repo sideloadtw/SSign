@@ -3,8 +3,8 @@
 //  Feather
 //
 //  SSign v1.4：LCSign 式安裝節點（本機／新加坡）選擇與安裝。
-//  GET {node}/health 為健康檢查兼延遲量測；自動模式新加坡通就用新加坡、
-//  失敗退本機（resolveInstallNode）。
+//  GET {node}/health 為健康檢查兼延遲量測；v1.5.2 起自動模式預設
+//  本機安裝（零上傳），本機失敗才自動切新加坡備援。
 //
 //  節點端規格（新加坡 VM 已架好並實測）：
 //    v1.5.0 分塊並行（優先）：
@@ -27,8 +27,8 @@
 //        Content-Type 建議 application/octet-stream 或 application/zip
 //      - 上傳端點本身也需 HTTPS（ATS 預設擋明文 HTTP）
 //  App 端收到 manifestURL 後開啟：
-//    itms-services://?action=download-manifest&url=<manifestURL 百分比編碼>
-//  上傳或回傳格式有任何失敗，呼叫端自動退回本機安裝並提示使用者。
+//    itms-services://?action=download-manifest&url=<manifestURL 未編碼原樣>
+//  本機安裝失敗時呼叫端自動切新加坡備援並提示使用者。
 //
 
 import Foundation
@@ -36,13 +36,15 @@ import Foundation
 // MARK: - 節點模型
 /// SSign v1.4：LCSign 式節點選擇，目前兩個節點。
 enum InstallNode: String, CaseIterable, Identifiable {
-	case local
+	case r2
 	case singapore
+	case local
 
 	var id: String { rawValue }
 
 	var displayName: String {
 		switch self {
+		case .r2: return "R2 節點"
 		case .local: return "本機安裝"
 		case .singapore: return "新加坡節點"
 		}
@@ -50,6 +52,7 @@ enum InstallNode: String, CaseIterable, Identifiable {
 
 	var subtitle: String {
 		switch self {
+		case .r2: return "Cloudflare R2（預設）"
 		case .local: return "裝置內建伺服器"
 		case .singapore: return "sideloadtw.duckdns.org"
 		}
@@ -57,7 +60,7 @@ enum InstallNode: String, CaseIterable, Identifiable {
 
 	/// 失敗時換另一個節點重試用
 	var other: InstallNode {
-		self == .local ? .singapore : .local
+		self == .r2 ? .singapore : .r2
 	}
 }
 
@@ -67,7 +70,7 @@ enum InstallNodeSettings {
 	static let urlKey = "SSign.installNodeURL"     // 節點基底 URL，空字串 = 用預設節點
 	static let tokenKey = "SSign.installNodeToken" // 節點 token（X-SSign-Token header）
 	static let selectedNodeKey = "SSign.installNodeSelected" // "local" / "singapore"
-	static let autoSelectKey = "SSign.installNodeAutoSelect" // 自動選擇最快（預設開）
+	static let autoSelectKey = "SSign.installNodeAutoSelect" // 自動選擇：本機優先、新加坡備援（預設開）
 	static let autoInstallKey = "SSign.autoInstallAfterSigning" // 簽名完成後自動安裝（預設開）
 	static let defaultNodeURL = "https://sideloadtw.duckdns.org/ssign-node"
 
@@ -77,23 +80,23 @@ enum InstallNodeSettings {
 			.trimmingCharacters(in: .whitespacesAndNewlines)
 	}
 
-	/// 手動選定的節點。未設定過時沿用舊版 modeKey（1 = 新加坡），
-	/// 寫入時同步舊 modeKey，讓既有 isEnabled 判斷保持一致。
+	/// 手動選定的節點。v1.5.2 起未設定過一律預設本機（零上傳），
+	/// 不再沿用舊版 modeKey 的新加坡；寫入時同步舊 modeKey 相容。
 	static var selectedNode: InstallNode {
 		get {
 			if let raw = UserDefaults.standard.string(forKey: selectedNodeKey),
 			   let node = InstallNode(rawValue: raw) {
 				return node
 			}
-			return UserDefaults.standard.integer(forKey: modeKey) == 1 ? .singapore : .local
+			return .r2
 		}
 		set {
 			UserDefaults.standard.set(newValue.rawValue, forKey: selectedNodeKey)
-			UserDefaults.standard.set(newValue == .singapore ? 1 : 0, forKey: modeKey)
+			UserDefaults.standard.set(newValue == .local ? 0 : 1, forKey: modeKey)
 		}
 	}
 
-	/// 自動選擇最快可用節點（預設開；使用者關掉後才用手動選擇）
+	/// 自動選擇（預設開：本機優先、失敗切新加坡；關掉後才用手動選擇）
 	static var autoSelect: Bool {
 		get {
 			guard UserDefaults.standard.object(forKey: autoSelectKey) != nil else { return true }
@@ -485,13 +488,77 @@ enum InstallNodeManager {
 		return try _manifestURL(from: data)
 	}
 
+
+	private struct PresignResponse: Decodable {
+		let ipa_put_url: String
+		let manifest_put_url: String
+		let manifest_url: String
+		let ipa_url: String
+	}
+
+	/// v1.5.2 R2 預設節點：向新加坡取 presigned URL，IPA 直傳 R2
+	/// （台灣邊緣），manifest 一併放 R2 公開網址，itms 直接彈窗。
+	static func uploadR2(
+		ipaURL: URL, bundleId: String, version: String, title: String,
+		to nodeBaseURL: URL,
+		onProgress: (@Sendable (Int64, Int64) -> Void)? = nil
+	) async throws -> URL {
+		guard let fileSize = _fileSize(ipaURL), fileSize > 0 else {
+			throw InstallNodeError.uploadFailed("IPA 檔案不存在或為空")
+		}
+		var request = URLRequest(url: nodeBaseURL.appendingPathComponent("presign"))
+		request.httpMethod = "POST"
+		request.timeoutInterval = 30
+		let token = InstallNodeSettings.token
+		if !token.isEmpty { request.setValue(token, forHTTPHeaderField: "X-SSign-Token") }
+		let (data, response) = try await URLSession.shared.data(for: request)
+		try _checkHTTP(response, action: "取得 R2 上傳連結")
+		guard let presign = try? JSONDecoder().decode(PresignResponse.self, from: data),
+		      let ipaPut = URL(string: presign.ipa_put_url),
+		      let manifestPut = URL(string: presign.manifest_put_url),
+		      let manifestURL = URL(string: presign.manifest_url)
+		else { throw InstallNodeError.badResponse("R2 presign 回傳格式不正確") }
+
+		let runner = _ChunkUploadSession(totalBytes: fileSize, onProgress: onProgress)
+		defer { runner.invalidate() }
+		onProgress?(0, fileSize)
+		var put = URLRequest(url: ipaPut)
+		put.httpMethod = "PUT"
+		put.timeoutInterval = 300
+		put.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+		let (_, putResponse) = try await runner.uploadFile(request: put, fileURL: ipaURL)
+		try _checkHTTP(putResponse, action: "R2 上傳")
+
+		let esc = { (v: String) in v.replacingOccurrences(of: "&", with: "&amp;")
+			.replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;") }
+		let plist = """
+		<?xml version="1.0" encoding="UTF-8"?>
+		<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+		<plist version="1.0"><dict><key>items</key><array><dict>
+		<key>assets</key><array><dict><key>kind</key><string>software-package</string>
+		<key>url</key><string>\(esc(presign.ipa_url))</string></dict></array>
+		<key>metadata</key><dict><key>bundle-identifier</key><string>\(esc(bundleId))</string>
+		<key>bundle-version</key><string>\(esc(version))</string>
+		<key>kind</key><string>software</string>
+		<key>title</key><string>\(esc(title))</string></dict>
+		</dict></array></dict></plist>
+		"""
+		var mput = URLRequest(url: manifestPut)
+		mput.httpMethod = "PUT"
+		mput.timeoutInterval = 30
+		mput.setValue("text/xml; charset=utf-8", forHTTPHeaderField: "Content-Type")
+		let (_, mResponse) = try await URLSession.shared.upload(for: mput, from: Data(plist.utf8))
+		try _checkHTTP(mResponse, action: "R2 manifest 上傳")
+		return manifestURL
+	}
+
 	/// 量測節點延遲（毫秒）。本機回 0；新加坡打 GET {node}/health 計時，
 	/// 連不上或非 2xx 回 nil（視為不可用）。
 	static func measureLatency(_ node: InstallNode) async -> Int? {
 		switch node {
 		case .local:
 			return 0
-		case .singapore:
+		case .r2, .singapore:
 			guard let baseURL = InstallNodeSettings.nodeBaseURL else { return nil }
 			var request = URLRequest(url: baseURL.appendingPathComponent("health"))
 			request.httpMethod = "GET"
@@ -510,15 +577,15 @@ enum InstallNodeManager {
 	}
 
 	/// 依設定決定實際安裝節點：
-	/// - 自動模式（預設）：量測新加坡健康檢查，通就用新加坡（本機伺服器
-	///   需 App 保持存活供下載、可靠性較差，故不以 0ms 直接勝出），
-	///   失敗退回本機。
+	/// - 自動模式（預設）：一律先本機安裝（零上傳、最快）；本機
+	///   TLS／伺服器／開啟連結失敗時，由 NodeInstallController
+	///   自動切新加坡備援，不在這裡先量測新加坡。
 	/// - 手動模式：回使用者選定的節點。
 	static func resolveInstallNode() async -> InstallNode {
 		guard InstallNodeSettings.autoSelect else {
 			return InstallNodeSettings.selectedNode
 		}
-		return await measureLatency(.singapore) != nil ? .singapore : .local
+		return .r2
 	}
 
 	/// Safari 跳轉頁（備援）：直接 open itms 沒跳彈窗時，
@@ -607,6 +674,17 @@ private final class _ChunkUploadSession: NSObject, URLSessionDataDelegate, @unch
 	func upload(request: URLRequest, data: Data) async throws -> (Data, URLResponse) {
 		try await withCheckedThrowingContinuation { continuation in
 			let task = _session.uploadTask(with: request, from: data)
+			task.priority = 1.0
+			_lock.lock()
+			_pending[task.taskIdentifier] = _Pending(continuation: continuation)
+			_lock.unlock()
+			task.resume()
+		}
+	}
+
+	func uploadFile(request: URLRequest, fileURL: URL) async throws -> (Data, URLResponse) {
+		try await withCheckedThrowingContinuation { continuation in
+			let task = _session.uploadTask(with: request, fromFile: fileURL)
 			task.priority = 1.0
 			_lock.lock()
 			_pending[task.taskIdentifier] = _Pending(continuation: continuation)

@@ -110,7 +110,7 @@ final class NodeInstallController: ObservableObject {
 		} else if isSelfUpdate {
 			// 更新 SSign 自己一律走新加坡節點（本機伺服器會隨 App 被取代而消失），
 			// 不受自動選節點／手動選本機影響；新加坡路徑不擋同 Bundle ID。
-			node = .singapore
+			node = .r2
 		} else {
 			node = await InstallNodeManager.resolveInstallNode()
 		}
@@ -124,7 +124,7 @@ final class NodeInstallController: ObservableObject {
 			)
 			return
 		}
-		if node == .singapore, InstallNodeSettings.token.isEmpty {
+		if node != .local, InstallNodeSettings.token.isEmpty {
 			phase = .failed(
 				message: "尚未設定節點 Token，請到「設定 → 安裝節點」填寫，或換本機安裝。",
 				node: node
@@ -138,7 +138,7 @@ final class NodeInstallController: ObservableObject {
 		do {
 			let packageURL = try await _packageIfNeeded(app: app)
 			switch node {
-			case .singapore:
+			case .r2, .singapore:
 				phase = .uploading(node)
 				uploadProgress = 0
 				uploadBytesText = nil
@@ -147,7 +147,16 @@ final class NodeInstallController: ObservableObject {
 				guard let nodeURL = InstallNodeSettings.nodeBaseURL else {
 					throw InstallNodeError.invalidNodeURL
 				}
-				let manifestURL = try await InstallNodeManager.upload(
+				let manifestURL = node == .r2
+					? try await InstallNodeManager.uploadR2(
+						ipaURL: packageURL, bundleId: app.identifier ?? "",
+						version: app.version ?? "", title: app.name ?? "App",
+						to: nodeURL,
+						onProgress: { [weak self] sent, total in
+							Task { @MainActor in self?._updateUploadProgress(sent: sent, total: total) }
+						}
+					)
+					: try await InstallNodeManager.upload(
 					ipaURL: packageURL,
 					bundleId: app.identifier ?? "",
 					version: app.version ?? "",
