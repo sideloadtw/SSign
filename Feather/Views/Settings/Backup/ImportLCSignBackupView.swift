@@ -158,7 +158,7 @@ struct ImportLCSignBackupView: View {
 			}
 		}
 
-		NBSection {
+		NBSection("匯入") {
 			Button {
 				Task { await _import(scan) }
 			} label: {
