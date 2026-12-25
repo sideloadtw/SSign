@@ -396,7 +396,7 @@ enum SSignZipWriter {
 			let chunk = try reader.read(upToCount: 1_048_576) ?? Data()
 			let isLast = chunk.isEmpty
 			if !chunk.isEmpty {
-				crc = chunk.withUnsafeBytes { zlib.crc32(crc, $0.baseAddress?.assumingMemoryBound(to: Bytef.self), uInt(chunk.count)) }
+				crc = chunk.withUnsafeBytes { UInt32(zlib.crc32(uLong(crc), $0.baseAddress?.assumingMemoryBound(to: Bytef.self), uInt(chunk.count))) }
 				size += Int64(chunk.count)
 				onChunk(size)
 			}
@@ -425,7 +425,7 @@ enum SSignZipWriter {
 		let reader = try FileHandle(forReadingFrom: source); defer { try? reader.close() }
 		var crc: UInt32 = 0; var size: Int64 = 0
 		while let chunk = try reader.read(upToCount: 4_194_304), !chunk.isEmpty {
-			crc = chunk.withUnsafeBytes { zlib.crc32(crc, $0.baseAddress?.assumingMemoryBound(to: Bytef.self), uInt(chunk.count)) }
+			crc = chunk.withUnsafeBytes { UInt32(zlib.crc32(uLong(crc), $0.baseAddress?.assumingMemoryBound(to: Bytef.self), uInt(chunk.count))) }
 			size += Int64(chunk.count)
 		}
 		return (crc, size)
