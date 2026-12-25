@@ -479,7 +479,7 @@ enum InstallNodeManager {
 		}
 
 		if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-			if (http.statusCode == 401 || http.statusCode == 403) {
+			if http.statusCode == 401 || http.statusCode == 403 {
 				throw InstallNodeError.uploadFailed("節點拒絕上傳（HTTP \(http.statusCode)），請到「設定 → 安裝節點」檢查 Token 是否正確")
 			}
 			throw InstallNodeError.uploadFailed("節點回應 HTTP \(http.statusCode)")
@@ -586,9 +586,11 @@ enum InstallNodeManager {
 		      let completeURL = URL(string: mp.complete_url), let manifestPut = URL(string: mp.manifest_put_url),
 		      let manifestURL = URL(string: mp.manifest_url)
 		else { throw InstallNodeError.badResponse("R2 multipart 回傳格式不正確") }
-		let runner = _ChunkUploadSession(totalBytes: fileSize, onProgress: onProgress)
-		defer { runner.invalidate() }
+		// v1.5.4：每 part 獨立 URLSession 拆連線，避免 HTTP/2 多工擠一條 TCP；
+		// 進度由共用 aggregator 彙總，protocol 由 metrics 寫 AppLog 診斷。
+		let aggregator = _ProgressAggregator(totalBytes: fileSize, onProgress: onProgress)
 		onProgress?(0, fileSize)
+		AppLog.write("R2 multipart 開始：\(parts) parts、6 路獨立 session", category: "安裝")
 		var etags: [Int: String] = [:]
 		let lock = NSLock()
 		try await withThrowingTaskGroup(of: Void.self) { group in
@@ -600,6 +602,8 @@ enum InstallNodeManager {
 					let chunk = try _readChunk(ipaURL: ipaURL, offset: offset, count: count)
 					guard let url = URL(string: mp.part_urls[i]) else { throw InstallNodeError.invalidNodeURL }
 					var put = URLRequest(url: url); put.httpMethod = "PUT"; put.timeoutInterval = 300
+					let runner = _PartUploadSession(partIndex: i, aggregator: aggregator)
+					defer { runner.invalidate() }
 					let (_, resp) = try await runner.upload(request: put, data: chunk)
 					try _checkHTTP(resp, action: "R2 分段上傳", isNode: false)
 					guard let etag = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "ETag"), !etag.isEmpty else {
@@ -814,6 +818,70 @@ private final class _ChunkUploadSession: NSObject, URLSessionDataDelegate, @unch
 		} else {
 			pending.continuation.resume(throwing: InstallNodeError.badResponse("節點無回應"))
 		}
+	}
+}
+
+// MARK: - v1.5.4 R2 multipart 獨立 session
+/// 共用進度彙總：各 part 獨立 session 以 UUID 區分已送 bytes。
+private final class _ProgressAggregator: @unchecked Sendable {
+	private let _totalBytes: Int64
+	private let _onProgress: (@Sendable (Int64, Int64) -> Void)?
+	private let _lock = NSLock()
+	private var _sentByPart: [UUID: Int64] = [:]
+	init(totalBytes: Int64, onProgress: (@Sendable (Int64, Int64) -> Void)?) {
+		_totalBytes = totalBytes; _onProgress = onProgress
+	}
+	func update(id: UUID, sent: Int64) {
+		_lock.lock(); _sentByPart[id] = sent
+		let total = _sentByPart.values.reduce(0, +); _lock.unlock()
+		_onProgress?(min(total, _totalBytes), _totalBytes)
+	}
+}
+
+/// 單一 part 專屬 URLSession（httpMaximumConnectionsPerHost=1），
+/// 強迫每路各自一條連線；metrics 記錄 networkProtocolName 供診斷。
+private final class _PartUploadSession: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+	private let _partIndex: Int
+	private let _aggregator: _ProgressAggregator
+	private let _id = UUID()
+	private let _lock = NSLock()
+	private var _continuation: CheckedContinuation<(Data, URLResponse), Error>?
+	private var _data = Data()
+	private lazy var _session: URLSession = {
+		let config = URLSessionConfiguration.default
+		config.httpMaximumConnectionsPerHost = 1
+		config.timeoutIntervalForRequest = 300
+		config.timeoutIntervalForResource = 7200
+		return URLSession(configuration: config, delegate: self, delegateQueue: nil)
+	}()
+	init(partIndex: Int, aggregator: _ProgressAggregator) {
+		_partIndex = partIndex; _aggregator = aggregator; super.init(); _ = _session
+	}
+	func upload(request: URLRequest, data: Data) async throws -> (Data, URLResponse) {
+		try await withCheckedThrowingContinuation { continuation in
+			_lock.lock(); _continuation = continuation; _lock.unlock()
+			let task = _session.uploadTask(with: request, from: data)
+			task.priority = 1.0; task.resume()
+		}
+	}
+	func invalidate() { _session.invalidateAndCancel() }
+	func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+		_aggregator.update(id: _id, sent: totalBytesSent)
+	}
+	func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+		_lock.lock(); _data.append(data); _lock.unlock()
+	}
+	func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+		let proto = metrics.transactionMetrics.last?.networkProtocolName ?? "unknown"
+		let reused = metrics.transactionMetrics.last?.isReusedConnection ?? false
+		AppLog.write("R2 part \(_partIndex + 1) protocol=\(proto) reused=\(reused)", category: "安裝")
+	}
+	func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+		_lock.lock(); let continuation = _continuation; _continuation = nil; let data = _data; _lock.unlock()
+		guard let continuation else { return }
+		if let error { continuation.resume(throwing: error) }
+		else if let response = task.response { continuation.resume(returning: (data, response)) }
+		else { continuation.resume(throwing: InstallNodeError.badResponse("R2 無回應")) }
 	}
 }
 
