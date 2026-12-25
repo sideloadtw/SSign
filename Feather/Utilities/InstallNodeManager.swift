@@ -479,7 +479,7 @@ enum InstallNodeManager {
 		}
 
 		if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-			if isNode && (http.statusCode == 401 || http.statusCode == 403) {
+			if (http.statusCode == 401 || http.statusCode == 403) {
 				throw InstallNodeError.uploadFailed("節點拒絕上傳（HTTP \(http.statusCode)），請到「設定 → 安裝節點」檢查 Token 是否正確")
 			}
 			throw InstallNodeError.uploadFailed("節點回應 HTTP \(http.statusCode)")
