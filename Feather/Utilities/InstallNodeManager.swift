@@ -322,29 +322,18 @@ enum InstallNodeManager {
 		return await measureLatency(.singapore) != nil ? .singapore : .local
 	}
 
-	/// 組 itms-services 安裝連結。
-	/// url 值必須全百分比編碼（只留 unreserved 字元）：URLComponents
-	/// queryItems 不編碼巢狀 https:// 的 :/，iOS 解析到一半就放棄，
-	/// manifest 從未被抓、彈窗不跳（伺服器 log 證實，open 還回 true）。
-	/// Safari 中介跳轉頁：App 內直接 open itms-services 被 iOS 擋
-	/// （open 回 true、manifest 從未被抓），改開伺服器 install 頁，
-	/// 由 Safari 再跳 itms-services 才會出系統安裝彈窗。
+	/// Safari 跳轉頁（備援）：直接 open itms 沒跳彈窗時，
+	/// 由 Safari 再跳 itms-services。
 	static func installPageURL(manifestURL: URL) -> URL? {
 		let id = manifestURL.deletingPathExtension().lastPathComponent
 		guard !id.isEmpty else { return nil }
 		return URL(string: "https://sideloadtw.duckdns.org/ssign-node/install/\(id)")
 	}
 
+	/// LCSign 式直接安裝連結：url 參數不編碼、原樣帶 https manifest，
+	/// App 內直接 open 就跳系統彈窗，不經 Safari。
 	static func itmsServicesURL(manifestURL: URL) -> URL? {
-		var unreserved = CharacterSet.alphanumerics
-		unreserved.insert(charactersIn: "-._~")
-		guard let encoded = manifestURL.absoluteString
-			.addingPercentEncoding(withAllowedCharacters: unreserved)
-		else { return nil }
-		var components = URLComponents()
-		components.scheme = "itms-services"
-		components.percentEncodedQuery = "action=download-manifest&url=\(encoded)"
-		return components.url
+		URL(string: "itms-services://?action=download-manifest&url=\(manifestURL.absoluteString)")
 	}
 
 	// MARK: Private

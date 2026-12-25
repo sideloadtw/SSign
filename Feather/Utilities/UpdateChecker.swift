@@ -171,8 +171,8 @@ enum UpdateChecker {
 						AppLog.write("更新安裝連結組裝失敗", category: "更新")
 						return
 					}
-					AppLog.write("開啟更新安裝連結：\(itmsURL.absoluteString)", category: "更新")
-					UIApplication.shared.open(itmsURL) { opened in
+					AppLog.write("開啟更新安裝連結（canOpenURL：\(UIApplication.shared.canOpenURL(itmsURL))）：\(itmsURL.absoluteString)", category: "更新")
+					UIApplication.shared.open(itmsURL, options: [:]) { opened in
 						AppLog.write("開啟更新安裝連結回傳：\(opened)", category: "更新")
 					}
 				} else if let ipaURL = updateIPAURL {

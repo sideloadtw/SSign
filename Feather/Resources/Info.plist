@@ -68,6 +68,7 @@
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>localdevvpn</string>
+		<string>itms-services</string>
 	</array>
 	<key>UIBackgroundModes</key>
 	<array>

@@ -189,6 +189,21 @@ struct SigningProgressView: View {
 						.shadow(color: SSignTheme.accent.opacity(0.5), radius: 14, y: 5)
 				}
 				.buttonStyle(.plain)
+				if _installer.pendingFallbackURL != nil {
+					Button {
+						_log("用 Safari 安裝（備援）")
+						_installer.openFallbackInstall()
+					} label: {
+						Label("用 Safari 安裝", systemImage: "safari")
+							.font(.subheadline)
+							.frame(maxWidth: .infinity)
+							.padding(.vertical, 10)
+							.foregroundStyle(SSignTheme.text)
+							.background(SSignTheme.card, in: Capsule())
+							.overlay { Capsule().strokeBorder(SSignTheme.border, lineWidth: 1) }
+					}
+					.buttonStyle(.plain)
+				}
 			}
 			.padding(14)
 			.background(SSignTheme.card, in: RoundedRectangle(cornerRadius: 14))

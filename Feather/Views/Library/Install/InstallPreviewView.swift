@@ -44,6 +44,8 @@ final class NodeInstallController: ObservableObject {
 	/// 就緒的 itms-services 連結：「點此安裝」按鈕手勢觸發用，不需重新上傳
 	@Published private(set) var pendingInstallURL: URL?
 	@Published private(set) var pendingInstallNode: InstallNode?
+	/// Safari 跳轉頁備援（僅新加坡節點；直接安裝沒跳彈窗時用）
+	@Published private(set) var pendingFallbackURL: URL?
 	/// 日誌回呼（SigningProgressView 接到即時日誌；每 10% 記一筆）
 	var onLog: ((String) -> Void)?
 	private var _lastLoggedDecile = -1
@@ -127,6 +129,7 @@ final class NodeInstallController: ObservableObject {
 
 		pendingInstallURL = nil
 		pendingInstallNode = nil
+		pendingFallbackURL = nil
 		do {
 			let packageURL = try await _packageIfNeeded(app: app)
 			switch node {
@@ -161,10 +164,11 @@ final class NodeInstallController: ObservableObject {
 				)
 				uploadProgress = nil
 				uploadBytesText = nil
-				guard let itmsURL = InstallNodeManager.installPageURL(manifestURL: manifestURL) else {
+				guard let itmsURL = InstallNodeManager.itmsServicesURL(manifestURL: manifestURL) else {
 					throw InstallNodeError.badResponse("無法組裝 itms-services 連結")
 				}
 				pendingInstallURL = itmsURL
+				pendingFallbackURL = InstallNodeManager.installPageURL(manifestURL: manifestURL)
 				pendingInstallNode = node
 				await _attemptOpenInstall(node: node, automatic: true)
 			case .local:
@@ -189,8 +193,7 @@ final class NodeInstallController: ObservableObject {
 				guard await Self._waitForLocalServer(port: installer.port) else {
 					throw InstallNodeError.badResponse("本機安裝伺服器啟動失敗，請再試一次或換新加坡節點安裝")
 				}
-				// manifest URL 必須百分比編碼（舊 iTunesLink 未編碼，
-				// 巢狀 https:// 連結會被 iOS 解析截斷而不跳彈窗）
+				// LCSign 式未編碼 url 參數直接 open，不經 Safari
 				guard let itmsURL = InstallNodeManager.itmsServicesURL(manifestURL: installer.plistEndpoint) else {
 					throw InstallNodeError.badResponse("無法組裝本機安裝連結")
 				}
@@ -218,15 +221,28 @@ final class NodeInstallController: ObservableObject {
 		}
 	}
 
+	/// 備援：直接安裝沒跳彈窗時，改開 Safari 跳轉頁再跳 itms
+	func openFallbackInstall() {
+		guard let node = pendingInstallNode, let fallbackURL = pendingFallbackURL else { return }
+		Task { @MainActor in
+			await _attemptOpenInstall(url: fallbackURL, node: node, automatic: false, viaSafari: true)
+		}
+	}
+
 	/// 主執行緒開啟 itms-services 並記錄回傳值。自動開啟（上傳完成／
 	/// 背景 session 回呼）常被系統擋或回傳 true 卻沒彈窗，所以不論
 	/// 成敗都停在 readyToInstall 保留「點此安裝」按鈕；只有使用者
 	/// 手勢觸發成功才進 opened（按鈕仍保留可再點）。
 	private func _attemptOpenInstall(node: InstallNode, automatic: Bool) async {
 		guard let itmsURL = pendingInstallURL else { return }
+		await _attemptOpenInstall(url: itmsURL, node: node, automatic: automatic, viaSafari: false)
+	}
+
+	private func _attemptOpenInstall(url: URL, node: InstallNode, automatic: Bool, viaSafari: Bool) async {
 		phase = .opening(node)
-		let opened = await UIApplication.shared.open(itmsURL)
-		let line = "開啟安裝連結（\(automatic ? "自動" : "手動")，\(node.displayName)）回傳：\(opened)\n\(itmsURL.absoluteString)"
+		let canOpen = UIApplication.shared.canOpenURL(url)
+		let opened = await UIApplication.shared.open(url, options: [:])
+		let line = "開啟安裝連結（\(automatic ? "自動" : "手動")\(viaSafari ? "，Safari 備援" : "")，\(node.displayName)）canOpenURL：\(canOpen)，回傳：\(opened)\n\(url.absoluteString)"
 		onLog?(line)
 		AppLog.write(line, category: "安裝")
 		phase = (!automatic && opened) ? .opened(node) : .readyToInstall(node)
@@ -236,9 +252,10 @@ final class NodeInstallController: ObservableObject {
 	private func _resumePendingInstall() {
 		guard !phase.isBusy,
 		      let manifestURL = BackgroundUploadManager.consumePendingManifestURL(),
-		      let itmsURL = InstallNodeManager.installPageURL(manifestURL: manifestURL)
+		      let itmsURL = InstallNodeManager.itmsServicesURL(manifestURL: manifestURL)
 		else { return }
 		pendingInstallURL = itmsURL
+		pendingFallbackURL = InstallNodeManager.installPageURL(manifestURL: manifestURL)
 		pendingInstallNode = .singapore
 		Task { @MainActor in
 			await _attemptOpenInstall(node: .singapore, automatic: true)
@@ -463,6 +480,12 @@ struct InstallPreviewView: View {
 						.padding(.vertical, 14)
 				}
 				.buttonStyle(.borderedProminent)
+				if _controller.pendingFallbackURL != nil {
+					Button("用 Safari 安裝") {
+						_controller.openFallbackInstall()
+					}
+					.buttonStyle(.bordered)
+				}
 				Button("開啟 App") {
 					UIApplication.openApp(with: app.identifier ?? "")
 				}
